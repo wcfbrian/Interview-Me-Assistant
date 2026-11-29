@@ -25,13 +25,12 @@ def test_artifacts_preserve_only_json_profile_and_projects(tmp_path):
 
 def test_validate_data_artifacts_reports_all_missing_files(tmp_path):
     data_dir = tmp_path / "data"
-    chroma_dir = data_dir / "chroma"
 
     with pytest.raises(RuntimeError) as error:
         validate_data_artifacts(
-            data_dir / PROFILE_FILENAME,
-            data_dir / PROJECTS_FILENAME,
-            chroma_dir / PROJECT_BM25_INDEX_FILENAME,
+            data_dir / "processed" / PROFILE_FILENAME,
+            data_dir / "raw" / "projects" / PROJECTS_FILENAME,
+            data_dir / "processed" / "projects" / PROJECT_BM25_INDEX_FILENAME,
         )
 
     message = str(error.value)
@@ -43,14 +42,16 @@ def test_validate_data_artifacts_reports_all_missing_files(tmp_path):
 
 def test_validate_data_artifacts_accepts_ingested_files(tmp_path):
     data_dir = tmp_path / "data"
-    chroma_dir = data_dir / "chroma"
-    chroma_dir.mkdir(parents=True)
-    (data_dir / PROFILE_FILENAME).write_text("{}", encoding="utf-8")
-    (data_dir / PROJECTS_FILENAME).write_text("[]", encoding="utf-8")
-    (chroma_dir / PROJECT_BM25_INDEX_FILENAME).touch()
+    processed_projects_dir = data_dir / "processed" / "projects"
+    raw_projects_dir = data_dir / "raw" / "projects"
+    processed_projects_dir.mkdir(parents=True)
+    raw_projects_dir.mkdir(parents=True)
+    (data_dir / "processed" / PROFILE_FILENAME).write_text("{}", encoding="utf-8")
+    (raw_projects_dir / PROJECTS_FILENAME).write_text("[]", encoding="utf-8")
+    (processed_projects_dir / PROJECT_BM25_INDEX_FILENAME).touch()
 
     validate_data_artifacts(
-        data_dir / PROFILE_FILENAME,
-        data_dir / PROJECTS_FILENAME,
-        chroma_dir / PROJECT_BM25_INDEX_FILENAME,
+        data_dir / "processed" / PROFILE_FILENAME,
+        raw_projects_dir / PROJECTS_FILENAME,
+        processed_projects_dir / PROJECT_BM25_INDEX_FILENAME,
     )

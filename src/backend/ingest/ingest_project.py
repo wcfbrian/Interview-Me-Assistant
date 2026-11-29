@@ -95,13 +95,24 @@ def get_project_vector_store() -> Chroma:
     )
 
 
-def reset_project_vector_store() -> Chroma:
+def reset_project_vector_store(chroma_dir: Path | None = None) -> Chroma:
     """Remove the dedicated project Chroma database and create a fresh one."""
-    get_project_bm25.cache_clear()
-    get_project_vector_store.cache_clear()
-    if settings.chroma_dir.exists():
-        shutil.rmtree(settings.chroma_dir)
-    return get_project_vector_store()
+    target_dir = chroma_dir or settings.chroma_dir
+    if target_dir == settings.chroma_dir:
+        get_project_bm25.cache_clear()
+        get_project_vector_store.cache_clear()
+        if target_dir.exists():
+            shutil.rmtree(target_dir)
+        return get_project_vector_store()
+
+    if target_dir.exists():
+        shutil.rmtree(target_dir)
+    target_dir.parent.mkdir(parents=True, exist_ok=True)
+    return Chroma(
+        collection_name="projects",
+        embedding_function=_project_embeddings(),
+        persist_directory=str(target_dir),
+    )
 
 
 def _project_tokens(text: str) -> list[str]:
@@ -138,7 +149,11 @@ def get_project_bm25() -> dict | None:
         return pickle.load(handle)
 
 
-def index_projects(projects_path: Path) -> int:
+def index_projects(
+    projects_path: Path,
+    chroma_dir: Path | None = None,
+    bm25_index_path: Path | None = None,
+) -> int:
     """Embed README chunks and persist them in the Chroma project index."""
     projects = load_projects(projects_path)
     project_ids = [str(project.get("project_id", "")) for project in projects]
@@ -147,9 +162,18 @@ def index_projects(projects_path: Path) -> int:
             "Each project must have a unique project_id; run project ingestion with "
             "--regenerate-json."
         )
-    vector_store = reset_project_vector_store()
-    settings.chroma_dir.mkdir(parents=True, exist_ok=True)
-    with settings.project_bm25_index_path.open("wb") as handle:
+    target_chroma_dir = chroma_dir or settings.chroma_dir
+    target_bm25_index_path = bm25_index_path or (
+        settings.project_bm25_index_path
+        if chroma_dir is None
+        else chroma_dir.parent / settings.project_bm25_index_filename
+    )
+    vector_store = reset_project_vector_store(
+        target_chroma_dir if target_chroma_dir != settings.chroma_dir else None
+    )
+    target_chroma_dir.mkdir(parents=True, exist_ok=True)
+    target_bm25_index_path.parent.mkdir(parents=True, exist_ok=True)
+    with target_bm25_index_path.open("wb") as handle:
         pickle.dump(_build_project_bm25(projects), handle)
     if not projects:
         return 0
@@ -175,7 +199,14 @@ def _get_json(url: str, token: str = "") -> object:
         return json.load(response)
 
 
-def pipeline(username: str, output: Path, regenerate_json: bool = False, token: str = "") -> None:
+def pipeline(
+    username: str,
+    output: Path,
+    regenerate_json: bool = False,
+    token: str = "",
+    chroma_dir: Path | None = None,
+    bm25_index_path: Path | None = None,
+) -> None:
     """Fetch public GitHub repositories and index their README chunks."""
     if not output.exists() or regenerate_json:
         print(f"Fetching public repositories for @{username}...")
@@ -206,5 +237,12 @@ def pipeline(username: str, output: Path, regenerate_json: bool = False, token: 
         print(f"Completed: Writing project READMEs to {output}...")
 
     print("Starting indexing projects...")
-    index_projects(output)
-    print(f"Completed: indexed projects to {output}")
+    if chroma_dir is None and bm25_index_path is None:
+        index_projects(output)
+    else:
+        index_projects(
+            output,
+            chroma_dir=chroma_dir,
+            bm25_index_path=bm25_index_path,
+        )
+    print(f"Completed: indexed projects from {output}")

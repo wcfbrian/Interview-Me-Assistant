@@ -26,6 +26,11 @@ eval/eval_reports/**
 eval/eval_result/**
 eval/*.jsonl
 .*/
+!.github/
+.github/*
+!.github/skills/
+!.github/skills/**
 AGENTS.md
 *.png
 *.svg
+docs

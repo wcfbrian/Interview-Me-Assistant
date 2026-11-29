@@ -58,7 +58,11 @@ def test_index_projects_embeds_readme_chunks_with_project_metadata(monkeypatch, 
     project_path = tmp_path / "projects.json"
     monkeypatch.setattr(
         "src.backend.ingest.ingest_project.settings",
-        replace(settings, chroma_dir=tmp_path / "chroma"),
+        replace(
+            settings,
+            data_dir=tmp_path,
+            chroma_dir=tmp_path / "processed" / "projects" / "chroma",
+        ),
     )
     project_path.write_text(
         json.dumps([{
@@ -87,6 +91,29 @@ def test_index_projects_embeds_readme_chunks_with_project_metadata(monkeypatch, 
     assert vector_store.documents[0].metadata["project_id"] == "github-1"
     assert vector_store.documents[0].metadata["name"] == "demo"
     assert vector_store.ids == ["github-1:chunk:0"]
+
+
+def test_index_projects_stores_bm25_outside_chroma(monkeypatch, tmp_path):
+    configured = replace(
+        settings,
+        data_dir=tmp_path,
+        chroma_dir=tmp_path / "processed" / "projects" / "chroma",
+    )
+    monkeypatch.setattr("src.backend.ingest.ingest_project.settings", configured)
+    monkeypatch.setattr(
+        "src.backend.ingest.ingest_project.reset_project_vector_store",
+        lambda *_args: object(),
+    )
+    project_path = tmp_path / "raw" / "projects" / "projects.json"
+    project_path.parent.mkdir(parents=True)
+    project_path.write_text("[]", encoding="utf-8")
+
+    assert index_projects(project_path) == 0
+    assert configured.project_bm25_index_path.is_file()
+    assert configured.project_bm25_index_path.parent == (
+        tmp_path / "processed" / "projects"
+    )
+    assert configured.chroma_dir.is_dir()
 
 
 # Verifies GitHub ingestion persists a stable project ID by faking repository and README API responses.

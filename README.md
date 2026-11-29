@@ -38,6 +38,19 @@ Open [http://localhost:8501](http://localhost:8501), enter an interview
 question, and watch the grounded response stream into the chat. Conversation
 history is retained for follow-up questions during the browser session.
 
+To enable Voice mode in the local `uv` app, place your WAV recording and
+transcript at `src/backend/data/raw/voice/my_voice.wav` and
+`src/backend/data/raw/voice/my_voice.txt`. With an NVIDIA GPU, compatible
+driver, and NVIDIA Container Toolkit, start the voice service in another
+terminal:
+
+```bash
+docker compose --profile voice up --build qwen-tts
+```
+
+Wait for the service to become healthy, then select **Voice** in the app.
+Docker Compose runs only the GPU voice service; the app remains running with
+`uv`.
 
 Alternatively, run the application with Docker:
 
@@ -56,10 +69,8 @@ data. Keep `.env` local and never commit it.
 
 Voice mode lets you talk to the assistant and hear replies in a cloned voice.
 The app starts in Text mode; use the **Text / Voice** switch to choose a mode.
-For an all-Docker setup, provide the WAV recording and transcript at
-`src/backend/data/my_voice.wav` and `src/backend/data/my_voice.txt`. You need
-an NVIDIA GPU, a compatible driver, and the NVIDIA Container Toolkit. Start the
-app with the voice service:
+For an all-Docker setup, use the same voice files and GPU prerequisites above,
+then start the app with the voice service:
 
 ```bash
 docker compose --profile voice up --build
@@ -109,37 +120,64 @@ within `main_agent`; the tools are not additional graph nodes.
 | `greeting`                 | LangGraph node     | Returns a deterministic greeting without invoking the main agent.                    |
 | `refuse_to_answer` | LangGraph node     | Returns a deterministic response when the guard rejects a request.                   |
 
+## Workflow Diagrams
+
+The editable SVG diagrams in the repository root document agent routing,
+[voice mode](./voice-mode-workflow.svg), resume ingestion and retrieval, and
+GitHub project ingestion and search. Ask Copilot to diagram a specific function
+or workflow (for example, "show the project ingestion and retrieval flow") with
+the [project-workflow-diagrams skill](.github/skills/project-workflow-diagrams/SKILL.md).
+It traces the implementation and creates a new, source-grounded SVG without
+overwriting the existing reference diagrams.
+
 ## Initialize Data
 
-The app requires a generated profile, project list, and retrieval index. If
-these artifacts are missing, set `GITHUB_USERNAME` and run the ingestion
-pipeline:
+The app requires a generated profile, project list, and retrieval index. Put
+your resume at `src/backend/data/raw/resume/resume.pdf`, set
+`GITHUB_USERNAME`, and run the ingestion pipeline:
 
 ```bash
 uv run python -m src.backend.ingest --regenerate-json
 ```
 
-This extracts resume text, populates the candidate profile, saves GitHub README
-records, and rebuilds the Chroma and BM25 indexes under `src/backend/data`.
-Project retrieval reads passages and metadata from Chroma; `projects.json` is
-used during ingestion and indexing, not for question-time lookups.
+This keeps source inputs and snapshots in `src/backend/data/raw` and writes the
+generated profile and retrieval indexes to `src/backend/data/processed`.
+Project retrieval reads passages and metadata from Chroma; the saved
+`raw/projects/projects.json` snapshot is used during indexing, not for
+question-time lookups.
 
-To rebuild indexes from existing `projects.json` without refreshing source
+```text
+src/backend/data/
+├── raw/
+│   ├── resume/resume.pdf
+│   ├── projects/projects.json
+│   └── voice/
+│       ├── my_voice.wav
+│       └── my_voice.txt
+└── processed/
+    ├── profile.json
+    └── projects/
+        ├── chroma/
+        └── projects.bm25.pkl
+```
+
+To rebuild indexes from the saved project snapshot without refreshing source
 records, run `uv run python -m src.backend.ingest`. Use `--regenerate-json` when
-you also want to refresh the profile and GitHub project records.
+you also want to refresh the profile and GitHub project snapshot.
 
 ## Project Layout
 
-| Path                  | Purpose                                                            |
-| --------------------- | ------------------------------------------------------------------ |
-| `src/backend/graph`   | Request routing, main agent, evidence tools, and hybrid retrieval. |
-| `src/backend/ingest`  | Resume extraction and GitHub project indexing pipelines.           |
-| `src/backend/data`    | Generated profile, project records, and persisted search indexes.  |
-| `src/frontend/app.py` | Streamlit chat interface and response streaming adapter.           |
-| `src/backend/voice.py` | Local microphone-transcription and TTS client adapters.            |
-| `src/backend/tts_service.py` | Isolated GPU Qwen3-TTS service.                              |
-| `tests`               | Deterministic unit and integration tests.                          |
-| `eval`                | Golden cases, DeepEval runner, cached results, and reports.        |
+| Path                          | Purpose                                                            |
+| ----------------------------- | ------------------------------------------------------------------ |
+| `src/backend/graph`           | Request routing, main agent, evidence tools, and hybrid retrieval. |
+| `src/backend/ingest`          | Resume extraction and GitHub project indexing pipelines.           |
+| `src/backend/data/raw`        | Resume, voice references, and saved GitHub project snapshot.       |
+| `src/backend/data/processed`  | Generated profile and persisted Chroma/BM25 search indexes.        |
+| `src/frontend/app.py`         | Streamlit chat interface and response streaming adapter.           |
+| `src/backend/voice.py`        | Local microphone-transcription and TTS client adapters.            |
+| `src/backend/tts_service.py`  | Isolated GPU Qwen3-TTS service.                                    |
+| `tests`                       | Deterministic unit and integration tests.                          |
+| `eval`                        | Golden cases, DeepEval runner, cached results, and reports.        |
 
 ## Run the Tests
 

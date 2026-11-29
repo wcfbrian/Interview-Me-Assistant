@@ -17,12 +17,13 @@ from .ingest_resume import (
 )
 
 
-def ingest(input_resume: Path, output_dir: Path, regenerate_json: bool = False) -> None:
-    """Build runtime profile.json and projects.json from real source artifacts."""
-    profile_path = output_dir / "profile.json"
-    projects_path = output_dir / "projects.json"
+def ingest(input_resume: Path, data_dir: Path, regenerate_json: bool = False) -> None:
+    """Build processed profile and project indexes from raw source artifacts."""
+    profile_path = data_dir / "processed" / settings.profile_filename
+    projects_path = data_dir / "raw" / "projects" / settings.projects_filename
 
-    output_dir.mkdir(parents=True, exist_ok=True)
+    profile_path.parent.mkdir(parents=True, exist_ok=True)
+    projects_path.parent.mkdir(parents=True, exist_ok=True)
 
     if regenerate_json or not profile_path.exists():
         profile = extract_profile(extract_resume_text(input_resume))
@@ -33,16 +34,43 @@ def ingest(input_resume: Path, output_dir: Path, regenerate_json: bool = False) 
             raise ValueError(
                 f"{projects_path} does not exist and GITHUB_USERNAME is not configured"
             )
-        pipeline(settings.github_username, projects_path, regenerate_json=True)
+        pipeline(
+            settings.github_username,
+            projects_path,
+            regenerate_json=True,
+            **_index_paths_for(data_dir),
+        )
     else:
-        pipeline(settings.github_username, projects_path, regenerate_json=False)
+        pipeline(
+            settings.github_username,
+            projects_path,
+            regenerate_json=False,
+            **_index_paths_for(data_dir),
+        )
+
+
+def _index_paths_for(data_dir: Path) -> dict[str, Path]:
+    if data_dir == settings.data_dir:
+        return {}
+    project_data_dir = data_dir / "processed" / "projects"
+    return {
+        "chroma_dir": project_data_dir / "chroma",
+        "bm25_index_path": project_data_dir / settings.project_bm25_index_filename,
+    }
 
 
 def main() -> None:
     """Run ingestion from the command line."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input-resume", type=Path, default=settings.resume_path)
-    parser.add_argument("--output-dir", type=Path, default=settings.data_dir)
+    parser.add_argument(
+        "--data-dir",
+        "--output-dir",
+        dest="data_dir",
+        type=Path,
+        default=settings.data_dir,
+        help="root directory for raw inputs and processed artifacts",
+    )
     parser.add_argument(
         "--regenerate-json",
         "--regenerate",
@@ -51,10 +79,11 @@ def main() -> None:
         help="regenerate profile.json and projects.json from their source inputs",
     )
     args = parser.parse_args()
-    ingest(args.input_resume, args.output_dir, regenerate_json=args.regenerate_json)
+    ingest(args.input_resume, args.data_dir, regenerate_json=args.regenerate_json)
+    project_path = args.data_dir / "raw" / "projects" / settings.projects_filename
     print(
-        f"Extracted profile and indexed {len(load_projects(settings.project_path))} "
-        f"projects to {args.output_dir}"
+        f"Extracted profile and indexed "
+        f"{len(load_projects(project_path))} projects under {args.data_dir}"
     )
     print(f"Profile fields: {', '.join(CandidateProfile.model_fields)}")
 

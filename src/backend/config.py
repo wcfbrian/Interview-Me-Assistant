@@ -13,6 +13,7 @@ load_dotenv()
 PROFILE_FILENAME = "profile.json"
 PROJECTS_FILENAME = "projects.json"
 PROJECT_BM25_INDEX_FILENAME = "projects.bm25.pkl"
+DATA_DIR = Path(os.getenv("DATA_DIR", "src/backend/data"))
 
 
 @dataclass(frozen=True)
@@ -32,11 +33,11 @@ class Settings:
     )
     evaluation_model: str = os.getenv("EVALUATION_MODEL", "typesafe/jev-1.13")
     github_username: str = os.getenv("GITHUB_USERNAME", "")
-    data_dir: Path = Path(os.getenv("DATA_DIR", "src/backend/data"))
+    data_dir: Path = DATA_DIR
     chroma_dir: Path = Path(
         os.getenv(
             "CHROMA_PERSIST_DIRECTORY",
-            os.getenv("CHROMA_DIR", "src/backend/data/chroma"),
+            os.getenv("CHROMA_DIR", str(DATA_DIR / "processed/projects/chroma")),
         )
     )
     max_project_searches: int = int(os.getenv("MAX_PROJECT_SEARCHES", "2"))
@@ -84,19 +85,29 @@ class Settings:
 
     @property
     def resume_path(self) -> Path:
-        return Path(os.getenv("RESUME_PATH", str(self.data_dir / "resume.pdf")))
+        return Path(
+            os.getenv(
+                "RESUME_PATH",
+                str(self.data_dir / "raw" / "resume" / "resume.pdf"),
+            )
+        )
 
     @property
     def profile_path(self) -> Path:
-        return self.data_dir / self.profile_filename
+        return self.data_dir / "processed" / self.profile_filename
 
     @property
     def project_path(self) -> Path:
-        return self.data_dir / self.projects_filename
+        return self.data_dir / "raw" / "projects" / self.projects_filename
 
     @property
     def project_bm25_index_path(self) -> Path:
-        return self.chroma_dir / self.project_bm25_index_filename
+        return (
+            self.data_dir
+            / "processed"
+            / "projects"
+            / self.project_bm25_index_filename
+        )
 
 
 settings = Settings()

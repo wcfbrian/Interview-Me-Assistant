@@ -38,8 +38,6 @@ services:
       context: .
       dockerfile: Dockerfile.tts
     gpus: all
-    ports:
-      - "127.0.0.1:8000:8000"
     volumes:
       - ./src/backend/data/raw/voice/my_voice.wav:/app/data/my_voice.wav:ro
       - ./src/backend/data/raw/voice/my_voice.txt:/app/data/my_voice.txt:ro

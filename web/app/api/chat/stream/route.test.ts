@@ -85,6 +85,23 @@ describe("POST /api/chat/stream", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  test("rejects unsupported API_BASE_URL schemes", async () => {
+    process.env.API_BASE_URL = "ftp://api:8000";
+
+    const response = await POST(
+      new Request("http://localhost/api/chat/stream", {
+        method: "POST",
+        body: JSON.stringify({ mode: "Text", messages: [] }),
+      }),
+    );
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toEqual({
+      detail: "API_BASE_URL must use HTTP or HTTPS.",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   test("returns an explicit error when the Python API cannot be reached", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     fetchMock.mockRejectedValueOnce(new Error("connection refused"));

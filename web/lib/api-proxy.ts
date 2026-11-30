@@ -25,6 +25,12 @@ export async function forwardToApi(
       { status: 500 },
     );
   }
+  if (upstreamUrl.protocol !== "http:" && upstreamUrl.protocol !== "https:") {
+    return Response.json(
+      { detail: "API_BASE_URL must use HTTP or HTTPS." },
+      { status: 500 },
+    );
+  }
 
   const headers = new Headers();
   const contentType = request.headers.get("content-type");

@@ -2,7 +2,6 @@
 
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import Link from "next/link";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import ChatComposer from "./ChatComposer";
 import VoiceRecorder from "./VoiceRecorder";
@@ -16,8 +15,8 @@ type VoiceReply =
   | { status: "ready"; messageIndex: number; text: string; audioUrl: string };
 
 const STARTER_PROMPTS = [
-  "Ask me a behavioral interview question",
-  "Interview me for a specific role",
+  "Hi, what is your name?",
+  "Tell me your story.",
 ];
 
 type Theme = "light" | "dark";
@@ -221,7 +220,13 @@ export default function ChatExperience() {
   return (
     <main className="app-shell" data-theme={theme}>
       <header className="topbar">
-        <Link className="brand" href="/" aria-label="Interview Me home">
+        <button
+          className="brand"
+          type="button"
+          aria-label="Restart interview"
+          disabled={sending}
+          onClick={restartInterview}
+        >
           <span className="brand-mark" aria-hidden="true">
             <svg viewBox="0 0 32 32">
               <path d="M8 9.5h16M8 15.5h10M8 21.5h7" />
@@ -229,7 +234,7 @@ export default function ChatExperience() {
             </svg>
           </span>
           <span>Interview Me</span>
-        </Link>
+        </button>
         <button
           className="theme-toggle"
           type="button"
@@ -274,14 +279,6 @@ export default function ChatExperience() {
           </div>
         ) : (
           <div className="conversation" role="log" aria-label="Conversation">
-            <button
-              className="restart-interview"
-              type="button"
-              disabled={sending}
-              onClick={restartInterview}
-            >
-              Restart interview
-            </button>
             {messages.map((message, index) => (
               <article
                 className={`message message-${message.role}`}

@@ -105,6 +105,16 @@ textarea:focus-visible {
   font-weight: 800;
   letter-spacing: -0.035em;
   text-decoration: none;
+  font-family: inherit;
+  text-align: left;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.brand:disabled {
+  cursor: not-allowed;
 }
 
 .brand-mark {

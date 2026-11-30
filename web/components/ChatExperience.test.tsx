@@ -114,7 +114,7 @@ describe("ChatExperience", () => {
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:voice-reply");
   });
 
-  test("disables restart while a response is in progress", async () => {
+  test("disables the top-left restart control while a response is in progress", async () => {
     let resolveResponse!: (response: Response) => void;
     fetchMock.mockReturnValueOnce(
       new Promise((resolve) => {
@@ -128,7 +128,9 @@ describe("ChatExperience", () => {
     const restartButton = await screen.findByRole("button", {
       name: "Restart interview",
     });
+    expect(restartButton).toHaveClass("brand");
     expect(restartButton).toBeDisabled();
+    expect(screen.queryByText("Restart interview")).not.toBeInTheDocument();
 
     resolveResponse(sseResponse(['complete\ndata: {"content":"Response complete."}']));
     expect(await screen.findByText("Response complete.")).toBeInTheDocument();

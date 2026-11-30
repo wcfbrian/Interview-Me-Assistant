@@ -51,6 +51,8 @@ flows.
   `src/backend/voice.py`, with a configured 25 MiB default size limit.
   Synthesized replies come from the optional local Qwen TTS service and are
   played once automatically; the UI has a retry action when synthesis fails.
+- Voice-mode graph calls explicitly disable LangSmith tracing and callbacks;
+  the API must preserve that behavior when carrying the selected mode.
 - `src/backend/artifacts.py` validates the processed interview data required by
   the graph. The API must fail clearly at startup if those artifacts are
   missing.
@@ -108,10 +110,12 @@ the two visual mockups.
 - Add `src/backend/api.py` as the FastAPI application. Initialize the graph
   once during application lifespan and validate data artifacts before serving
   requests. Expose a health endpoint for Compose readiness.
-- Add a streaming chat endpoint that accepts ordered user/assistant messages,
-  reconstructs the corresponding LangChain messages, and invokes the existing
-  graph. Stream incremental content and a terminal completion/error event so
-  the web client can render the answer without changing graph behavior.
+- Add a streaming chat endpoint that accepts the selected `Text`/`Voice` mode
+  and ordered user/assistant messages, reconstructs the corresponding
+  LangChain messages, and invokes the existing graph. Stream incremental
+  content and a terminal completion/error event so the web client can render
+  the answer without changing graph behavior. For Voice mode, disable tracing
+  and pass an empty callback list, matching the current adapter.
 - Add a transcription endpoint that accepts browser-recorded audio, calls the
   existing `transcribe_audio`, and returns the transcript. Preserve the current
   size limit and user-facing validation errors.
@@ -148,7 +152,8 @@ the two visual mockups.
 ## Validation
 
 - Add focused API tests for message validation, streamed assistant output,
-  transcription and synthesis success/error handling, and health readiness.
+  Voice-mode tracing suppression, transcription and synthesis success/error
+  handling, and health readiness.
 - Add focused frontend checks for the chat composer, mode selection,
   incremental responses, voice errors/retry, and responsive/theme behavior
   using the project's chosen Next.js test setup.

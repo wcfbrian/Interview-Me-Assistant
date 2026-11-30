@@ -7,59 +7,61 @@ Key capabilities:
 - Guarded routing for interview questions, greetings, and prohibited requests
 - Evidence-scoped answers from approved resume fields and project records
 - Hybrid project retrieval using Chroma, BM25, and reciprocal rank fusion
-- Streaming responses in a conversational Streamlit interface
+- Streaming responses in a responsive Next.js chat interface
 - Optional browser-microphone voice input and local GPU speech output
 
 ## Quick Start
 
-For a local run, you need Python 3.11 or newer, [uv](https://docs.astral.sh/uv/),
-and an OpenRouter API key.
+For the recommended Docker Compose run, you need Docker Compose and an
+OpenRouter API key.
 
-1. Install dependencies and create the environment file:
+1. Create the environment file and add your model-provider key:
 
 ```bash
 cp .env.example .env
-uv sync
 ```
-
-2. Add your API key to `.env`:
 
 ```dotenv
 OPENROUTER_API_KEY=your-api-key
 ```
 
-3. Start the application in text mode:
+2. Make sure the generated profile and project artifacts are present. See
+[Initialize Data](#initialize-data) if they have not been generated yet.
 
-```bash
-uv run streamlit run src/frontend/app.py --server.maxUploadSize=26
-```
-
-Open [http://localhost:8501](http://localhost:8501), enter an interview
-question, and watch the grounded response stream into the chat. Conversation
-history is retained for follow-up questions during the browser session.
-
-To enable Voice mode in the local `uv` app, place your WAV recording and
-transcript at `src/backend/data/raw/voice/my_voice.wav` and
-`src/backend/data/raw/voice/my_voice.txt`. With an NVIDIA GPU, compatible
-driver, and NVIDIA Container Toolkit, start the voice service in another
-terminal:
-
-```bash
-docker compose --profile voice up --build qwen-tts
-```
-
-Wait for the service to become healthy, then select **Voice** in the app.
-Docker Compose runs only the GPU voice service; the app remains running with
-`uv`.
-
-Alternatively, run the application with Docker:
+3. Build and start the web app and Python API:
 
 ```bash
 docker compose up --build
 ```
 
-The container exposes the same interface at
-[http://localhost:8501](http://localhost:8501).
+Open [http://localhost:3000](http://localhost:3000). The web app is the only
+service published to the host; the Python API runs internally on port 8000.
+Conversation history and voice recordings are kept only in the active browser
+session. The theme preference is stored in browser storage.
+
+### Local development
+
+For local development, install Python 3.11 or newer, [uv](https://docs.astral.sh/uv/),
+and Node.js 24 or newer:
+
+```bash
+uv sync
+npm --prefix web ci
+```
+
+Start the API and Next.js development server in separate terminals:
+
+```bash
+uv run uvicorn src.backend.api:app --reload --host 127.0.0.1 --port 8000
+```
+
+```bash
+API_BASE_URL=http://127.0.0.1:8000 npm --prefix web run dev -- --hostname 127.0.0.1
+```
+
+Open [http://localhost:3000](http://localhost:3000). The Python API loads
+configuration from the root `.env`; the Next.js server uses `API_BASE_URL` to
+forward same-origin requests to it.
 
 The defaults in `.env.example` configure the main, guard, embedding, and
 evaluation models. `GITHUB_USERNAME` is only required when regenerating project
@@ -67,21 +69,23 @@ data. Keep `.env` local and never commit it.
 
 ## Voice Chat (Optional)
 
-Voice mode lets you talk to the assistant and hear replies in a cloned voice.
-The app starts in Text mode; use the **Text / Voice** switch to choose a mode.
-For an all-Docker setup, use the same voice files and GPU prerequisites above,
-then start the app with the voice service:
+Voice mode adds browser microphone transcription and synthesized replies. Text
+chat works without the TTS service or a GPU. To enable the optional local
+Qwen-TTS service, provide the voice reference files at
+`src/backend/data/raw/voice/my_voice.wav` and
+`src/backend/data/raw/voice/my_voice.txt`, plus an NVIDIA GPU, compatible
+driver, and NVIDIA Container Toolkit. Start the complete Compose stack with:
 
 ```bash
 docker compose --profile voice up --build
 ```
 
-Wait until the `qwen-tts` service is healthy before selecting **Voice**. The
-model and prepared voice are cached in Docker volumes. Text mode works without
-a GPU or the voice service.
+Wait until `qwen-tts` is healthy, then select **Voice**. The TTS model and
+prepared voice are cached in Docker volumes. The `voice` profile is not started
+by the default Compose command.
 
-Speech transcription and synthesis run locally; the conversation is sent to
-your configured chat-model provider to generate replies.
+Speech transcription and synthesis run through local services; the conversation
+is sent to your configured chat-model provider to generate replies.
 
 To trace graph, agent, tool, and model runs in LangSmith, set
 `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, and `LANGSMITH_PROJECT` in `.env`.
@@ -173,7 +177,8 @@ you also want to refresh the profile and GitHub project snapshot.
 | `src/backend/ingest`          | Resume extraction and GitHub project indexing pipelines.           |
 | `src/backend/data/raw`        | Resume, voice references, and saved GitHub project snapshot.       |
 | `src/backend/data/processed`  | Generated profile and persisted Chroma/BM25 search indexes.        |
-| `src/frontend/app.py`         | Streamlit chat interface and response streaming adapter.           |
+| `web/`                        | Next.js chat interface and same-origin API forwarders.              |
+| `src/backend/api.py`           | FastAPI boundary for chat, transcription, and speech synthesis.     |
 | `src/backend/voice.py`        | Local microphone-transcription and TTS client adapters.            |
 | `src/backend/tts_service.py`  | Isolated GPU Qwen3-TTS service.                                    |
 | `tests`                       | Deterministic unit and integration tests.                          |

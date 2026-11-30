@@ -16,7 +16,6 @@ data/*.sqlite*
 .venv/
 data/
 /src/backend/data/*
-.streamlit/
 .deepeval/
 artifacts/**
 **/datasets/**

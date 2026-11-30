@@ -16,8 +16,8 @@ type VoiceReply =
   | { status: "ready"; messageIndex: number; text: string; audioUrl: string };
 
 const STARTER_PROMPTS = [
-  "Practice a behavioral question",
-  "Help me structure a strong answer",
+  "Ask me a behavioral interview question",
+  "Interview me for a specific role",
 ];
 
 type Theme = "light" | "dark";
@@ -42,6 +42,7 @@ function getServerThemeSnapshot(): Theme {
 export default function ChatExperience() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [mode, setMode] = useState<ChatMode>("Text");
+  const [composerKey, setComposerKey] = useState(0);
   const theme = useSyncExternalStore(
     subscribeToTheme,
     getThemeSnapshot,
@@ -195,6 +196,23 @@ export default function ChatExperience() {
     }
   }
 
+  function restartInterview() {
+    if (sending) {
+      return;
+    }
+
+    audioRef.current?.pause();
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
+    setMessages([]);
+    setChatError(null);
+    setVoiceReply(null);
+    setPlaybackNotice(null);
+    setComposerKey((current) => current + 1);
+  }
+
   function toggleTheme() {
     localStorage.setItem("theme", theme === "light" ? "dark" : "light");
     window.dispatchEvent(new Event("theme-change"));
@@ -235,10 +253,10 @@ export default function ChatExperience() {
         {messages.length === 0 ? (
           <div className="welcome">
             <span className="welcome-eyebrow">YOUR NEXT CHAPTER STARTS HERE</span>
-            <h1>Tell me about yourself.</h1>
+            <h1>You&apos;re the interviewer.</h1>
             <p>
-              Practice your story, sharpen your answers, and walk into your next
-              interview with confidence.
+              I&apos;m your AI candidate. Ask me questions as you would in a real
+              interview.
             </p>
             <div className="starter-prompts" aria-label="Suggested questions">
               {STARTER_PROMPTS.map((prompt) => (
@@ -256,6 +274,14 @@ export default function ChatExperience() {
           </div>
         ) : (
           <div className="conversation" role="log" aria-label="Conversation">
+            <button
+              className="restart-interview"
+              type="button"
+              disabled={sending}
+              onClick={restartInterview}
+            >
+              Restart interview
+            </button>
             {messages.map((message, index) => (
               <article
                 className={`message message-${message.role}`}
@@ -361,7 +387,11 @@ export default function ChatExperience() {
               />
             )}
           </div>
-          <ChatComposer disabled={sending} onSubmit={(text) => void submitMessage(text)} />
+          <ChatComposer
+            key={composerKey}
+            disabled={sending}
+            onSubmit={(text) => void submitMessage(text)}
+          />
           <p className="privacy-note">
             Your conversation stays in this browser session.
           </p>

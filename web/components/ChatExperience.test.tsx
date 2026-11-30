@@ -32,15 +32,106 @@ describe("ChatExperience", () => {
     vi.unstubAllGlobals();
   });
 
-  test("renders the welcome and starter prompts before the first turn", () => {
+  test("welcomes interviewers and suggests interviewer-style questions", () => {
     render(<ChatExperience />);
 
     expect(
-      screen.getByRole("heading", { name: "Tell me about yourself." }),
+      screen.getByRole("heading", { name: "You're the interviewer." }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /practice a behavioral question/i }),
+      screen.getByRole("button", {
+        name: /ask me a behavioral interview question/i,
+      }),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /interview me for a specific role/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/I'm your AI candidate/i),
+    ).toBeInTheDocument();
+  });
+
+  test("restarts a voice conversation and clears draft and audio while preserving mode and theme", async () => {
+    const revokeObjectURL = vi.fn();
+    const pause = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: vi.fn().mockReturnValue("blob:voice-reply"),
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      value: revokeObjectURL,
+    });
+    Object.defineProperty(HTMLMediaElement.prototype, "pause", {
+      configurable: true,
+      value: pause,
+    });
+    fetchMock
+      .mockResolvedValueOnce(sseResponse(['complete\ndata: {"content":"A spoken answer."}']))
+      .mockResolvedValueOnce(
+        new Response(new Blob(["wav"]), {
+          headers: { "Content-Type": "audio/wav" },
+        }),
+      );
+    localStorage.setItem("theme", "dark");
+
+    render(<ChatExperience />);
+    fireEvent.click(screen.getByRole("button", { name: "Voice" }));
+    sendMessage("Please speak your answer");
+    expect(
+      await screen.findByRole("button", { name: "Replay voice reply" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("textbox", { name: "Message your interviewer" }),
+    ).toBeInTheDocument();
+
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Message your interviewer" }),
+      { target: { value: "Unsent draft" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Restart interview" }));
+
+    expect(
+      screen.getByRole("heading", { name: "You're the interviewer." }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("log", { name: "Conversation" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Replay voice reply" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Voice reply audio")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("textbox", { name: "Message your interviewer" }),
+    ).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Voice" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(document.querySelector(".app-shell")).toHaveAttribute(
+      "data-theme",
+      "dark",
+    );
+    expect(pause).toHaveBeenCalledOnce();
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:voice-reply");
+  });
+
+  test("disables restart while a response is in progress", async () => {
+    let resolveResponse!: (response: Response) => void;
+    fetchMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveResponse = resolve;
+      }),
+    );
+
+    render(<ChatExperience />);
+    sendMessage("Start an interview");
+
+    const restartButton = await screen.findByRole("button", {
+      name: "Restart interview",
+    });
+    expect(restartButton).toBeDisabled();
+
+    resolveResponse(sseResponse(['complete\ndata: {"content":"Response complete."}']));
+    expect(await screen.findByText("Response complete.")).toBeInTheDocument();
   });
 
   test("streams assistant tokens into the visible conversation", async () => {

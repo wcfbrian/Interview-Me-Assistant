@@ -257,7 +257,6 @@ export default function ChatExperience() {
       <section className="chat-panel" aria-label="Interview practice chat">
         {messages.length === 0 ? (
           <div className="welcome">
-            <span className="welcome-eyebrow">YOUR NEXT CHAPTER STARTS HERE</span>
             <h1>You&apos;re the interviewer.</h1>
             <p>
               I&apos;m your AI candidate. Ask me questions as you would in a real

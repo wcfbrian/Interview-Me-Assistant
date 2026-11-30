@@ -15,24 +15,41 @@ Key capabilities:
 For the recommended Docker Compose run, you need Docker Compose and an
 OpenRouter API key.
 
-1. Create the environment file and add your model-provider key:
+1. Create the environment file and configure the model-provider key and
+   interviewee's GitHub username:
 
-```bash
-cp .env.example .env
-```
+   ```bash
+   cp .env.example .env
+   ```
 
-```dotenv
-OPENROUTER_API_KEY=your-api-key
-```
+   ```dotenv
+   OPENROUTER_API_KEY=your-api-key
+   GITHUB_USERNAME=your-github-username
+   ```
 
-2. Make sure the generated profile and project artifacts are present. See
-[Initialize Data](#initialize-data) if they have not been generated yet.
+2. On the machine where Docker Compose will run, provide the interviewee's
+   source files. `src/backend/data/` is gitignored, so these files are not
+   included in a clone or pull; copy them to the host before continuing:
 
-3. Build and start the web app and Python API:
+   - **Resume:** `src/backend/data/raw/resume/resume.pdf`
+   - **GitHub account:** set `GITHUB_USERNAME` above to the account username,
+     not a profile URL.
+   - **Voice (optional):** `src/backend/data/raw/voice/my_voice.wav` and
+     `src/backend/data/raw/voice/my_voice.txt`. Use these exact filenames to
+     enable voice replies.
 
-```bash
-docker compose up --build
-```
+3. Generate the profile and project artifacts on that host:
+
+   ```bash
+   docker compose run --build --rm api \
+     uv run --no-dev python -m src.backend.ingest --regenerate-json
+   ```
+
+4. Build and start the web app and Python API:
+
+   ```bash
+   docker compose up --build
+   ```
 
 Open [http://localhost:3000](http://localhost:3000). The web app is the only
 service published to the host; the Python API runs internally on port 8000.
@@ -134,18 +151,11 @@ the [project-workflow-diagrams skill](.github/skills/project-workflow-diagrams/S
 It traces the implementation and creates a new, source-grounded SVG without
 overwriting the existing reference diagrams.
 
-## Initialize Data
+## Data Layout and Rebuilding Indexes
 
-The app requires a generated profile, project list, and retrieval index. Put
-your resume at `src/backend/data/raw/resume/resume.pdf`, set
-`GITHUB_USERNAME`, and run the ingestion pipeline:
-
-```bash
-uv run python -m src.backend.ingest --regenerate-json
-```
-
-This keeps source inputs and snapshots in `src/backend/data/raw` and writes the
-generated profile and retrieval indexes to `src/backend/data/processed`.
+The ingestion pipeline keeps source inputs and snapshots in
+`src/backend/data/raw` and writes the generated profile and retrieval indexes
+to `src/backend/data/processed`.
 Project retrieval reads passages and metadata from Chroma; the saved
 `raw/projects/projects.json` snapshot is used during indexing, not for
 question-time lookups.
@@ -165,9 +175,10 @@ src/backend/data/
         └── projects.bm25.pkl
 ```
 
-To rebuild indexes from the saved project snapshot without refreshing source
-records, run `uv run python -m src.backend.ingest`. Use `--regenerate-json` when
-you also want to refresh the profile and GitHub project snapshot.
+For local development, rebuild indexes from the saved project snapshot without
+refreshing source records with `uv run python -m src.backend.ingest`. Add
+`--regenerate-json` when you also want to refresh the profile and GitHub project
+snapshot.
 
 ## Project Layout
 

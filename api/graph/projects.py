@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from langchain.tools import tool
 
-from src.backend.ingest import get_project_bm25, get_project_vector_store
+from api.ingest import get_project_bm25, get_project_vector_store
 
 
 def _tokens(text: str) -> list[str]:

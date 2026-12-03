@@ -13,7 +13,7 @@ load_dotenv()
 PROFILE_FILENAME = "profile.json"
 PROJECTS_FILENAME = "projects.json"
 PROJECT_BM25_INDEX_FILENAME = "projects.bm25.pkl"
-DATA_DIR = Path(os.getenv("DATA_DIR", "src/backend/data"))
+DATA_DIR = Path(os.getenv("DATA_DIR", "api/data"))
 
 
 @dataclass(frozen=True)

@@ -16,11 +16,11 @@ from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, Huma
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, MessagesState, StateGraph
 
-from src.backend.artifacts import load_profile
-from src.backend.config import settings
-from src.backend.config import tracing_config
-from src.backend.graph.decisions import classify_with_model
-from src.backend.graph.main_agent import build_main_agent
+from api.artifacts import load_profile
+from api.config import settings
+from api.config import tracing_config
+from api.graph.decisions import classify_with_model
+from api.graph.main_agent import build_main_agent
 
 GuardRoute = Literal["safe", "greeting", "prohibited"]
 

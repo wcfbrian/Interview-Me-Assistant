@@ -5,8 +5,8 @@ from types import ModuleType, SimpleNamespace
 import numpy as np
 import torch
 
-from src.backend import tts_service
-from src.backend.tts_service import _load_model
+from api import tts_service
+from api.tts_service import _load_model
 
 
 def test_model_load_uses_flash_attention_2(monkeypatch):

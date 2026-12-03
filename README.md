@@ -28,21 +28,21 @@ OpenRouter API key.
    ```
 
 2. On the machine where Docker Compose will run, provide the interviewee's
-   source files. `src/backend/data/` is gitignored, so these files are not
+   source files. `api/data/` is gitignored, so these files are not
    included in a clone or pull; copy them to the host before continuing:
 
-   - **Resume:** `src/backend/data/raw/resume/resume.pdf`
+   - **Resume:** `api/data/raw/resume/resume.pdf`
    - **GitHub account:** set `GITHUB_USERNAME` above to the account username,
      not a profile URL.
-   - **Voice (optional):** `src/backend/data/raw/voice/my_voice.wav` and
-     `src/backend/data/raw/voice/my_voice.txt`. Use these exact filenames to
+   - **Voice (optional):** `api/data/raw/voice/my_voice.wav` and
+     `api/data/raw/voice/my_voice.txt`. Use these exact filenames to
      enable voice replies.
 
 3. Generate the profile and project artifacts on that host:
 
    ```bash
    docker compose run --build --rm api \
-     uv run --no-dev python -m src.backend.ingest --regenerate-json
+     uv run --no-dev python -m api.ingest --regenerate-json
    ```
 
 4. Build and start the web app and Python API:
@@ -69,7 +69,7 @@ npm --prefix web ci
 Start the API and Next.js development server in separate terminals:
 
 ```bash
-uv run uvicorn src.backend.api:app --reload --host 127.0.0.1 --port 8000
+uv run uvicorn api.api:app --reload --host 127.0.0.1 --port 8000
 ```
 
 ```bash
@@ -89,8 +89,8 @@ data. Keep `.env` local and never commit it.
 Voice mode adds browser microphone transcription and synthesized replies. Text
 chat works without the TTS service or a GPU. To enable the optional local
 Qwen-TTS service, provide the voice reference files at
-`src/backend/data/raw/voice/my_voice.wav` and
-`src/backend/data/raw/voice/my_voice.txt`, plus an NVIDIA GPU, compatible
+`api/data/raw/voice/my_voice.wav` and
+`api/data/raw/voice/my_voice.txt`, plus an NVIDIA GPU, compatible
 driver, and NVIDIA Container Toolkit. Start the complete Compose stack with:
 
 ```bash
@@ -107,7 +107,7 @@ is sent to your configured chat-model provider to generate replies.
 To trace graph, agent, tool, and model runs in LangSmith, set
 `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, and `LANGSMITH_PROJECT` in `.env`.
 
-The graph entry point is `src.backend.graph:graph`.
+The graph entry point is `api.graph:graph`.
 
 ## Agent Architecture
 
@@ -154,14 +154,14 @@ overwriting the existing reference diagrams.
 ## Data Layout and Rebuilding Indexes
 
 The ingestion pipeline keeps source inputs and snapshots in
-`src/backend/data/raw` and writes the generated profile and retrieval indexes
-to `src/backend/data/processed`.
+`api/data/raw` and writes the generated profile and retrieval indexes
+to `api/data/processed`.
 Project retrieval reads passages and metadata from Chroma; the saved
 `raw/projects/projects.json` snapshot is used during indexing, not for
 question-time lookups.
 
 ```text
-src/backend/data/
+api/data/
 ├── raw/
 │   ├── resume/resume.pdf
 │   ├── projects/projects.json
@@ -176,7 +176,7 @@ src/backend/data/
 ```
 
 For local development, rebuild indexes from the saved project snapshot without
-refreshing source records with `uv run python -m src.backend.ingest`. Add
+refreshing source records with `uv run python -m api.ingest`. Add
 `--regenerate-json` when you also want to refresh the profile and GitHub project
 snapshot.
 
@@ -184,14 +184,15 @@ snapshot.
 
 | Path                          | Purpose                                                            |
 | ----------------------------- | ------------------------------------------------------------------ |
-| `src/backend/graph`           | Request routing, main agent, evidence tools, and hybrid retrieval. |
-| `src/backend/ingest`          | Resume extraction and GitHub project indexing pipelines.           |
-| `src/backend/data/raw`        | Resume, voice references, and saved GitHub project snapshot.       |
-| `src/backend/data/processed`  | Generated profile and persisted Chroma/BM25 search indexes.        |
+| `api/`                        | Python API, workflow orchestration, ingestion, and evidence retrieval. |
+| `api/graph`                   | Request routing, main agent, evidence tools, and hybrid retrieval. |
+| `api/ingest`                  | Resume extraction and GitHub project indexing pipelines.           |
+| `api/data/raw`                | Resume, voice references, and saved GitHub project snapshot.       |
+| `api/data/processed`          | Generated profile and persisted Chroma/BM25 search indexes.        |
 | `web/`                        | Next.js chat interface and same-origin API forwarders.              |
-| `src/backend/api.py`           | FastAPI boundary for chat, transcription, and speech synthesis.     |
-| `src/backend/voice.py`        | Local microphone-transcription and TTS client adapters.            |
-| `src/backend/tts_service.py`  | Isolated GPU Qwen3-TTS service.                                    |
+| `api/api.py`                   | FastAPI boundary for chat, transcription, and speech synthesis.     |
+| `api/voice.py`                 | Local microphone-transcription and TTS client adapters.            |
+| `api/tts_service.py`           | Isolated GPU Qwen3-TTS service.                                    |
 | `tests`                       | Deterministic unit and integration tests.                          |
 | `eval`                        | Golden cases, DeepEval runner, cached results, and reports.        |
 

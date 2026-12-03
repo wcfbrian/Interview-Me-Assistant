@@ -3,8 +3,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.backend.config import Settings, settings
-from src.backend.voice import (
+from api.config import Settings, settings
+from api.voice import (
     VoiceInputError,
     clean_answer_for_speech,
     transcribe_audio,
@@ -27,7 +27,7 @@ def test_transcription_is_english_and_returns_the_joined_transcript(monkeypatch)
                 ]
             ), object()
 
-    monkeypatch.setattr("src.backend.voice._whisper_model", lambda: FakeWhisper())
+    monkeypatch.setattr("api.voice._whisper_model", lambda: FakeWhisper())
 
     assert transcribe_audio(b"recorded audio") == "Tell me about this project."
 
@@ -36,7 +36,7 @@ def test_empty_audio_is_rejected_without_loading_a_model(monkeypatch):
     def unexpected_model_load():
         pytest.fail("Empty audio must be rejected before model initialization")
 
-    monkeypatch.setattr("src.backend.voice._whisper_model", unexpected_model_load)
+    monkeypatch.setattr("api.voice._whisper_model", unexpected_model_load)
 
     with pytest.raises(VoiceInputError, match="No audio was recorded"):
         transcribe_audio(b"")
@@ -44,11 +44,11 @@ def test_empty_audio_is_rejected_without_loading_a_model(monkeypatch):
 
 def test_oversized_audio_is_rejected_before_model_loading(monkeypatch):
     monkeypatch.setattr(
-        "src.backend.voice.settings",
+        "api.voice.settings",
         replace(settings, max_voice_audio_bytes=3),
     )
     monkeypatch.setattr(
-        "src.backend.voice._whisper_model",
+        "api.voice._whisper_model",
         lambda: pytest.fail("Oversized audio must be rejected before model loading"),
     )
 
@@ -61,7 +61,7 @@ def test_empty_transcription_is_not_submitted(monkeypatch):
         def transcribe(self, *_args, **_kwargs):
             return iter([]), object()
 
-    monkeypatch.setattr("src.backend.voice._whisper_model", lambda: FakeWhisper())
+    monkeypatch.setattr("api.voice._whisper_model", lambda: FakeWhisper())
 
     with pytest.raises(VoiceInputError, match="No English speech"):
         transcribe_audio(b"recorded audio")

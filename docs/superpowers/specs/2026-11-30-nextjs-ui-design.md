@@ -48,12 +48,12 @@ flows.
 - The current browser session owns message history and voice reply state. There
   is no chat HTTP API or durable conversation store.
 - Voice input is transcribed from browser-recorded bytes by
-  `src/backend/voice.py`, with a configured 25 MiB default size limit.
+  `api/voice.py`, with a configured 25 MiB default size limit.
   Synthesized replies come from the optional local Qwen TTS service and are
   played once automatically; the UI has a retry action when synthesis fails.
 - Voice-mode graph calls explicitly disable LangSmith tracing and callbacks;
   the API must preserve that behavior when carrying the selected mode.
-- `src/backend/artifacts.py` validates the processed interview data required by
+- `api/artifacts.py` validates the processed interview data required by
   the graph. The API must fail clearly at startup if those artifacts are
   missing.
 - FastAPI is currently in the development dependency group. The TTS container
@@ -107,7 +107,7 @@ the two visual mockups.
 
 ### Python API
 
-- Add `src/backend/api.py` as the FastAPI application. Initialize the graph
+- Add `api/api.py` as the FastAPI application. Initialize the graph
   once during application lifespan and validate data artifacts before serving
   requests. Expose a health endpoint for Compose readiness.
 - Add a streaming chat endpoint that accepts the selected `Text`/`Voice` mode

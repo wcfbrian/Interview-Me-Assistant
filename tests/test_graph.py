@@ -6,12 +6,12 @@ from types import SimpleNamespace
 
 from langchain_core.messages import AIMessage, HumanMessage
 
-from src.backend.graph.decisions import GuardDecision, classify_with_model
-from src.backend.graph import GraphState, build_graph, greeting, guard_route
-from src.backend.graph.main_agent import MAIN_AGENT_PROMPT
-from src.backend.graph.resume import _profile_field_tool
+from api.graph.decisions import GuardDecision, classify_with_model
+from api.graph import GraphState, build_graph, greeting, guard_route
+from api.graph.main_agent import MAIN_AGENT_PROMPT
+from api.graph.resume import _profile_field_tool
 
-graph_module = import_module("src.backend.graph.graph")
+graph_module = import_module("api.graph.graph")
 
 
 def _mock_guard(query):
@@ -206,7 +206,7 @@ def test_type_safe_guard_selects_highest_probability(monkeypatch):
                 }
             )
 
-    monkeypatch.setattr("src.backend.graph.decisions.TypeSafeClassifier", FakeClassifier)
+    monkeypatch.setattr("api.graph.decisions.TypeSafeClassifier", FakeClassifier)
     assert classify_with_model("hello") == GuardDecision(category="greeting")
     assert set(captured["request"]["questions"]) == {"category"}
     criteria = captured["request"]["questions"]["category"].criteria
@@ -219,8 +219,8 @@ def test_unavailable_guard_model_raises(monkeypatch):
     def unavailable(*args, **kwargs):
         raise ConnectionError("provider unavailable")
 
-    monkeypatch.setattr("src.backend.graph.decisions.TypeSafeClassifier", unavailable)
+    monkeypatch.setattr("api.graph.decisions.TypeSafeClassifier", unavailable)
     with pytest.raises(RuntimeError, match="Guard model is unavailable"):
-        from src.backend.graph.decisions import classify_with_model
+        from api.graph.decisions import classify_with_model
 
         classify_with_model("Tell me about your experience")

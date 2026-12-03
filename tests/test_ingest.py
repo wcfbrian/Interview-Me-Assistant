@@ -1,8 +1,8 @@
 import json
 from types import SimpleNamespace
 
-from src.backend.ingest import ingest
-from src.backend.ingest.ingest_resume import CandidateProfile
+from api.ingest import ingest
+from api.ingest.ingest_resume import CandidateProfile
 
 
 def _profile() -> CandidateProfile:
@@ -20,10 +20,10 @@ def _profile() -> CandidateProfile:
 def test_ingest_generates_missing_project_index(monkeypatch, tmp_path):
     output_dir = tmp_path / "output"
     project_path = output_dir / "raw" / "projects" / "projects.json"
-    monkeypatch.setattr("src.backend.ingest.extract_resume_text", lambda _: "resume")
-    monkeypatch.setattr("src.backend.ingest.extract_profile", lambda _: _profile())
+    monkeypatch.setattr("api.ingest.extract_resume_text", lambda _: "resume")
+    monkeypatch.setattr("api.ingest.extract_profile", lambda _: _profile())
     monkeypatch.setattr(
-        "src.backend.ingest.settings",
+        "api.ingest.settings",
         SimpleNamespace(
             github_username="candidate",
             profile_filename="profile.json",
@@ -44,7 +44,7 @@ def test_ingest_generates_missing_project_index(monkeypatch, tmp_path):
         output.write_text('[{"name": "demo"}]', encoding="utf-8")
         return 1
 
-    monkeypatch.setattr("src.backend.ingest.pipeline", fake_sync)
+    monkeypatch.setattr("api.ingest.pipeline", fake_sync)
 
     ingest(tmp_path / "resume.pdf", output_dir)
 
@@ -58,10 +58,10 @@ def test_ingest_regenerates_existing_project_index(monkeypatch, tmp_path):
     project_path = output_dir / "raw" / "projects" / "projects.json"
     project_path.parent.mkdir(parents=True)
     project_path.write_text('[{"name": "old"}]', encoding="utf-8")
-    monkeypatch.setattr("src.backend.ingest.extract_resume_text", lambda _: "resume")
-    monkeypatch.setattr("src.backend.ingest.extract_profile", lambda _: _profile())
+    monkeypatch.setattr("api.ingest.extract_resume_text", lambda _: "resume")
+    monkeypatch.setattr("api.ingest.extract_profile", lambda _: _profile())
     monkeypatch.setattr(
-        "src.backend.ingest.settings",
+        "api.ingest.settings",
         SimpleNamespace(
             github_username="candidate",
             profile_filename="profile.json",
@@ -75,7 +75,7 @@ def test_ingest_regenerates_existing_project_index(monkeypatch, tmp_path):
         output.write_text('[{"name": "new"}]', encoding="utf-8")
         return 1
 
-    monkeypatch.setattr("src.backend.ingest.pipeline", fake_sync)
+    monkeypatch.setattr("api.ingest.pipeline", fake_sync)
 
     ingest(tmp_path / "resume.pdf", output_dir, regenerate_json=True)
 

@@ -1,6 +1,6 @@
 """Interview graph package."""
 
-from src.backend.graph.graph import (
+from api.graph.graph import (
     GraphState,
     build_graph,
     greeting,

@@ -1,11 +1,11 @@
 import pytest
 
-from src.backend.artifacts import (
+from api.artifacts import (
     load_profile,
     load_projects,
     validate_data_artifacts,
 )
-from src.backend.config import (
+from api.config import (
     PROJECT_BM25_INDEX_FILENAME,
     PROFILE_FILENAME,
     PROJECTS_FILENAME,
@@ -37,7 +37,7 @@ def test_validate_data_artifacts_reports_all_missing_files(tmp_path):
     assert "profile.json" in message
     assert "projects.json" in message
     assert PROJECT_BM25_INDEX_FILENAME in message
-    assert "uv run python -m src.backend.ingest --regenerate-json" in message
+    assert "uv run python -m api.ingest --regenerate-json" in message
 
 
 def test_validate_data_artifacts_accepts_ingested_files(tmp_path):

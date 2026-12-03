@@ -7,7 +7,7 @@ services:
       TTS_BASE_URL: ${COMPOSE_TTS_BASE_URL:-http://qwen-tts:8000}
       WHISPER_CACHE_DIR: /app/cache/faster-whisper
     volumes:
-      - ./src/backend/data:/app/src/backend/data
+      - ./api/data:/app/api/data
       - whisper-model-cache:/app/cache/faster-whisper
     healthcheck:
       test:
@@ -39,8 +39,8 @@ services:
       dockerfile: Dockerfile.tts
     gpus: all
     volumes:
-      - ./src/backend/data/raw/voice/my_voice.wav:/app/data/my_voice.wav:ro
-      - ./src/backend/data/raw/voice/my_voice.txt:/app/data/my_voice.txt:ro
+      - ./api/data/raw/voice/my_voice.wav:/app/data/my_voice.wav:ro
+      - ./api/data/raw/voice/my_voice.txt:/app/data/my_voice.txt:ro
       - qwen-tts-model-cache:/models/huggingface
       - qwen-tts-voice-clone-cache:/voice-clone
     healthcheck:

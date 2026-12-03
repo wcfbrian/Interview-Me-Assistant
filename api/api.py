@@ -11,10 +11,10 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langsmith.run_helpers import tracing_context
 from pydantic import BaseModel, Field
 
-from src.backend.artifacts import validate_data_artifacts
-from src.backend.config import settings
-from src.backend.graph import build_graph
-from src.backend.voice import (
+from api.artifacts import validate_data_artifacts
+from api.config import settings
+from api.graph import build_graph
+from api.voice import (
     VoiceInputError,
     VoiceOutputError,
     synthesize_speech,

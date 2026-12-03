@@ -1,14 +1,14 @@
 from rank_bm25 import BM25Okapi
 from langchain_core.documents import Document
 
-from src.backend.graph.projects import (
+from api.graph.projects import (
     _hybrid_project_search,
     _lexical_project_search,
     _semantic_project_search,
     _tokens,
     get_project_detail,
 )
-from src.backend.ingest.ingest_project import split_project_readme
+from api.ingest.ingest_project import split_project_readme
 
 
 # Verifies RRF combines semantic and lexical candidates by running fusion with a fake vector store and BM25 index.
@@ -55,7 +55,7 @@ def test_hybrid_project_search_combines_vector_and_lexical_results(monkeypatch):
         for project, chunk in chunks
     ]
     monkeypatch.setattr(
-        "src.backend.graph.projects.get_project_bm25",
+        "api.graph.projects.get_project_bm25",
         lambda: {
             "bm25": BM25Okapi(tokenized_corpus),
             "chunk_ids": [chunk.metadata["chunk_id"] for _, chunk in chunks],
@@ -98,10 +98,10 @@ def test_hybrid_project_search_defaults_to_top_eight(monkeypatch):
         return [chunk.metadata["chunk_id"] for chunk in chunks]
 
     monkeypatch.setattr(
-        "src.backend.graph.projects._semantic_project_search", semantic_search
+        "api.graph.projects._semantic_project_search", semantic_search
     )
     monkeypatch.setattr(
-        "src.backend.graph.projects._lexical_project_search", lexical_search
+        "api.graph.projects._lexical_project_search", lexical_search
     )
 
     matches = _hybrid_project_search("project retrieval", object())
@@ -139,14 +139,14 @@ def test_hybrid_project_search_keeps_multiple_chunks_from_same_project(monkeypat
         ),
     ]
     monkeypatch.setattr(
-        "src.backend.graph.projects._semantic_project_search",
+        "api.graph.projects._semantic_project_search",
         lambda query, vector_store, candidate_count: [
             (chunks[0], 1.0),
             (chunks[1], 0.9),
         ],
     )
     monkeypatch.setattr(
-        "src.backend.graph.projects._lexical_project_search",
+        "api.graph.projects._lexical_project_search",
         lambda query, candidate_count: [
             "github-qa:chunk:0",
             "github-qa:chunk:1",
@@ -196,7 +196,7 @@ def test_project_search_returns_empty_for_non_positive_scores(monkeypatch):
         for project, chunk in chunks
     ]
     monkeypatch.setattr(
-        "src.backend.graph.projects.get_project_bm25",
+        "api.graph.projects.get_project_bm25",
         lambda: {
             "bm25": BM25Okapi(tokenized_corpus),
             "chunk_ids": [chunk.metadata["chunk_id"] for _, chunk in chunks],
@@ -246,7 +246,7 @@ def test_hybrid_project_search_prioritizes_explicit_project_name(monkeypatch):
         for project, chunk in chunks
     ]
     monkeypatch.setattr(
-        "src.backend.graph.projects.get_project_bm25",
+        "api.graph.projects.get_project_bm25",
         lambda: {
             "bm25": BM25Okapi(tokenized_corpus),
             "chunk_ids": [chunk.metadata["chunk_id"] for _, chunk in chunks],
@@ -268,9 +268,9 @@ def test_project_tool_returns_retrieved_evidence_directly(monkeypatch):
         page_content="Hybrid project retrieval",
         metadata={"project_id": "github-1", "name": "RAG", "h1": "RAG"},
     )
-    monkeypatch.setattr("src.backend.graph.projects.get_project_vector_store", lambda: object())
+    monkeypatch.setattr("api.graph.projects.get_project_vector_store", lambda: object())
     monkeypatch.setattr(
-        "src.backend.graph.projects._hybrid_project_search",
+        "api.graph.projects._hybrid_project_search",
         lambda query, vector_store: [(document, 1.0)],
     )
 
@@ -301,9 +301,9 @@ def test_project_tool_formats_eight_ranked_results_as_markdown(monkeypatch):
         )
         for rank in range(1, 9)
     ]
-    monkeypatch.setattr("src.backend.graph.projects.get_project_vector_store", lambda: object())
+    monkeypatch.setattr("api.graph.projects.get_project_vector_store", lambda: object())
     monkeypatch.setattr(
-        "src.backend.graph.projects._hybrid_project_search",
+        "api.graph.projects._hybrid_project_search",
         lambda query, vector_store: matches,
     )
 
@@ -319,9 +319,9 @@ def test_project_tool_formats_eight_ranked_results_as_markdown(monkeypatch):
 
 
 def test_project_tool_returns_markdown_when_no_evidence(monkeypatch):
-    monkeypatch.setattr("src.backend.graph.projects.get_project_vector_store", lambda: object())
+    monkeypatch.setattr("api.graph.projects.get_project_vector_store", lambda: object())
     monkeypatch.setattr(
-        "src.backend.graph.projects._hybrid_project_search",
+        "api.graph.projects._hybrid_project_search",
         lambda query, vector_store: [],
     )
 

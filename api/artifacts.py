@@ -37,5 +37,5 @@ def validate_data_artifacts(
         missing = ", ".join(str(path) for path in missing_paths)
         raise RuntimeError(
             f"Interview data is not initialized. Missing required artifacts: {missing}. "
-            "Run `uv run python -m src.backend.ingest --regenerate-json` to create them."
+            "Run `uv run python -m api.ingest --regenerate-json` to create them."
         )

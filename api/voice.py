@@ -7,7 +7,7 @@ import re
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from src.backend.config import settings
+from api.config import settings
 
 
 class VoiceInputError(RuntimeError):

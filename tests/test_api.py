@@ -7,8 +7,8 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage
 import pytest
 
-import src.backend.voice as voice
-from src.backend.voice import VoiceInputError, VoiceOutputError
+import api.voice as voice
+from api.voice import VoiceInputError, VoiceOutputError
 
 
 class FakeGraph:
@@ -41,7 +41,7 @@ def _sse_events(response):
 
 @pytest.fixture
 def api_module(monkeypatch):
-    api = importlib.import_module("src.backend.api")
+    api = importlib.import_module("api.api")
     graph = FakeGraph(
         [
             ("custom", "Hello "),

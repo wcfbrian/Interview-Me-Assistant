@@ -21,7 +21,7 @@ from deepeval.models.llms.openrouter_model import OpenRouterModel
 from deepeval.test_case import LLMTestCase, SingleTurnParams
 from dotenv import load_dotenv
 
-from src.backend.graph import build_graph
+from api.graph import build_graph
 
 load_dotenv()
 

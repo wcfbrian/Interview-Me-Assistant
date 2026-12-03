@@ -2,8 +2,8 @@ import base64
 from dataclasses import replace
 import json
 
-from src.backend.config import settings
-from src.backend.ingest.ingest_project import (
+from api.config import settings
+from api.ingest.ingest_project import (
     _build_project_bm25,
     index_projects,
     pipeline,
@@ -57,7 +57,7 @@ def test_split_project_readme_limits_chunk_size_and_skips_empty_content():
 def test_index_projects_embeds_readme_chunks_with_project_metadata(monkeypatch, tmp_path):
     project_path = tmp_path / "projects.json"
     monkeypatch.setattr(
-        "src.backend.ingest.ingest_project.settings",
+        "api.ingest.ingest_project.settings",
         replace(
             settings,
             data_dir=tmp_path,
@@ -81,7 +81,7 @@ def test_index_projects_embeds_readme_chunks_with_project_metadata(monkeypatch, 
 
     vector_store = FakeVectorStore()
     monkeypatch.setattr(
-        "src.backend.ingest.ingest_project.reset_project_vector_store",
+        "api.ingest.ingest_project.reset_project_vector_store",
         lambda: vector_store,
     )
 
@@ -99,9 +99,9 @@ def test_index_projects_stores_bm25_outside_chroma(monkeypatch, tmp_path):
         data_dir=tmp_path,
         chroma_dir=tmp_path / "processed" / "projects" / "chroma",
     )
-    monkeypatch.setattr("src.backend.ingest.ingest_project.settings", configured)
+    monkeypatch.setattr("api.ingest.ingest_project.settings", configured)
     monkeypatch.setattr(
-        "src.backend.ingest.ingest_project.reset_project_vector_store",
+        "api.ingest.ingest_project.reset_project_vector_store",
         lambda *_args: object(),
     )
     project_path = tmp_path / "raw" / "projects" / "projects.json"
@@ -132,8 +132,8 @@ def test_project_pipeline_persists_github_project_id(monkeypatch, tmp_path):
             }]
         return {"content": base64.b64encode(b"# Demo").decode("ascii")}
 
-    monkeypatch.setattr("src.backend.ingest.ingest_project._get_json", fake_get_json)
-    monkeypatch.setattr("src.backend.ingest.ingest_project.index_projects", lambda _: 1)
+    monkeypatch.setattr("api.ingest.ingest_project._get_json", fake_get_json)
+    monkeypatch.setattr("api.ingest.ingest_project.index_projects", lambda _: 1)
 
     pipeline("candidate", project_path)
 

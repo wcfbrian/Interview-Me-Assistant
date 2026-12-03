@@ -1,6 +1,6 @@
 from dataclasses import replace
 
-from src.backend.config import settings
+from api.config import settings
 
 
 def test_settings_separate_raw_and_processed_data_paths(monkeypatch, tmp_path):

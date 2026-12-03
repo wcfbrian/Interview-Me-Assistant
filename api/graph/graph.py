@@ -99,7 +99,7 @@ def greeting(state: GraphState) -> dict[str, list[BaseMessage]]:
     if greeting.rstrip("?!., ") in {"how are you", "how are you doing", "how is it going"}:
         response = "I am fine. Thank you for asking."
     else:
-        response = "Hello. Welcome to interview me."
+        response = "Hello. Thank you for interviewing me"
 
     return {"messages": [AIMessage(content=response)]}
 

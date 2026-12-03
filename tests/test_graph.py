@@ -87,7 +87,7 @@ def test_greeting_handles_common_greeting_patterns():
     salutation = greeting({"messages": [HumanMessage(content="Good morning!")]})
     check_in = greeting({"messages": [HumanMessage(content="How are you?")]})
 
-    assert salutation["messages"][0].content == "Hello. Welcome to interview me."
+    assert salutation["messages"][0].content == "Hello. Thank you for interviewing me"
     assert check_in["messages"][0].content == "I am fine. Thank you for asking."
 
 
@@ -113,7 +113,7 @@ def test_graph_invokes_greeting_node(monkeypatch):
         build_graph().ainvoke({"messages": [HumanMessage(content="hello")]})
     )
 
-    assert result["messages"][-1].content == "Hello. Welcome to interview me."
+    assert result["messages"][-1].content == "Hello. Thank you for interviewing me"
 
 
 # Verifies graph state preserves the complete response emitted by a retrieval tool.

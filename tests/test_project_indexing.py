@@ -33,8 +33,8 @@ def test_split_project_readme_preserves_markdown_sections_and_context():
     })
 
     assert len(chunks) == 2
-    assert chunks[0].page_content.startswith("# Demo")
-    assert chunks[1].page_content.startswith("## Retrieval")
+    assert chunks[0].page_content == "Intro."
+    assert chunks[1].page_content == "Uses BM25 and vectors."
     assert chunks[1].metadata["h1"] == "Demo"
     assert chunks[1].metadata["h2"] == "Retrieval"
     assert chunks[1].metadata["project_id"] == "github-1"
@@ -82,11 +82,11 @@ def test_index_projects_embeds_readme_chunks_with_project_metadata(monkeypatch, 
     vector_store = FakeVectorStore()
     monkeypatch.setattr(
         "api.ingest.ingest_project.reset_project_vector_store",
-        lambda: vector_store,
+        lambda *_args: vector_store,
     )
 
     assert index_projects(project_path) == 1
-    assert vector_store.documents[0].page_content.startswith("# Demo")
+    assert vector_store.documents[0].page_content.startswith("A retrieval project")
     assert "A retrieval project" in vector_store.documents[0].page_content
     assert vector_store.documents[0].metadata["project_id"] == "github-1"
     assert vector_store.documents[0].metadata["name"] == "demo"

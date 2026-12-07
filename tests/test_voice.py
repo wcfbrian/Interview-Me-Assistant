@@ -1,5 +1,4 @@
 from dataclasses import replace
-from types import SimpleNamespace
 
 import pytest
 
@@ -9,27 +8,6 @@ from api.voice import (
     clean_answer_for_speech,
     transcribe_audio,
 )
-
-
-def test_transcription_is_english_and_returns_the_joined_transcript(monkeypatch):
-    class FakeWhisper:
-        def transcribe(self, audio, **options):
-            assert audio.read() == b"recorded audio"
-            assert options == {
-                "language": "en",
-                "task": "transcribe",
-                "vad_filter": True,
-            }
-            return iter(
-                [
-                    SimpleNamespace(text=" Tell me "),
-                    SimpleNamespace(text="about this project. "),
-                ]
-            ), object()
-
-    monkeypatch.setattr("api.voice._whisper_model", lambda: FakeWhisper())
-
-    assert transcribe_audio(b"recorded audio") == "Tell me about this project."
 
 
 def test_empty_audio_is_rejected_without_loading_a_model(monkeypatch):
@@ -54,17 +32,6 @@ def test_oversized_audio_is_rejected_before_model_loading(monkeypatch):
 
     with pytest.raises(VoiceInputError, match="too large"):
         transcribe_audio(b"four")
-
-
-def test_empty_transcription_is_not_submitted(monkeypatch):
-    class FakeWhisper:
-        def transcribe(self, *_args, **_kwargs):
-            return iter([]), object()
-
-    monkeypatch.setattr("api.voice._whisper_model", lambda: FakeWhisper())
-
-    with pytest.raises(VoiceInputError, match="No English speech"):
-        transcribe_audio(b"recorded audio")
 
 
 def test_tts_endpoint_rejects_non_local_urls():

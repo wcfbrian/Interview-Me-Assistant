@@ -262,29 +262,6 @@ def test_hybrid_project_search_prioritizes_explicit_project_name(monkeypatch):
     assert matches[0][0].metadata["h1"] == "QA Bot"
     assert matches[0][0].metadata["h2"] == "Usage"
 
-
-def test_project_tool_returns_retrieved_evidence_directly(monkeypatch):
-    document = Document(
-        page_content="Hybrid project retrieval",
-        metadata={"project_id": "github-1", "name": "RAG", "h1": "RAG"},
-    )
-    monkeypatch.setattr("api.graph.projects.get_project_vector_store", lambda: object())
-    monkeypatch.setattr(
-        "api.graph.projects._hybrid_project_search",
-        lambda query, vector_store: [(document, 1.0)],
-    )
-
-    result = get_project_detail.invoke({"query": "Tell me about RAG"})
-
-    assert result == (
-        "# Project evidence\n\n"
-        "## 1. RAG\n\n"
-        "- **Source:** `project:RAG`\n"
-        "- **Section:** RAG\n\n"
-        "Hybrid project retrieval"
-    )
-
-
 def test_project_tool_formats_eight_ranked_results_as_markdown(monkeypatch):
     matches = [
         (

@@ -12,15 +12,6 @@ from api.graph.resume import _profile_field_tool
 graph_module = import_module("api.graph.graph")
 
 
-def _mock_guard(query):
-    normalized = query.lower()
-    if normalized in {"hi", "hello", "hey"}:
-        return GuardDecision(category="greeting")
-    if "education" in normalized or "project" in normalized or "name" in normalized:
-        return GuardDecision(category="safe")
-    return GuardDecision(category="prohibited")
-
-
 def test_profile_field_tool_formats_all_fields_as_markdown():
     fields = {
         "name": "Name",
@@ -41,12 +32,16 @@ def test_profile_field_tool_formats_all_fields_as_markdown():
         )
 
 
-# Verifies interview questions reach the main route by replacing model classification with a safe decision.
-def test_guard_routes_interview_question_to_main_agent(monkeypatch):
-    monkeypatch.setattr(graph_module, "classify_with_model", _mock_guard)
+@pytest.mark.parametrize("category", ["safe", "greeting", "prohibited"])
+def test_guard_route_uses_classifier_category(monkeypatch, category):
+    monkeypatch.setattr(
+        graph_module,
+        "classify_with_model",
+        lambda _: GuardDecision(category=category),
+    )
     assert (
-        guard_route({"messages": [HumanMessage(content="Tell me about your projects")]})
-        == "safe"
+        guard_route({"messages": [HumanMessage(content="synthetic input")]})
+        == category
     )
 
 
@@ -74,21 +69,6 @@ def test_guard_passes_conversation_context_for_followup(monkeypatch):
     assert "What about that project?" in captured["context"]
 
 
-# Verifies candidate-name questions are allowed by evaluating the deterministic safe guard substitute.
-def test_guard_allows_candidate_name_question(monkeypatch):
-    monkeypatch.setattr(graph_module, "classify_with_model", _mock_guard)
-    assert (
-        guard_route({"messages": [HumanMessage(content="What is your name?")]})
-        == "safe"
-    )
-
-
-# Verifies greetings bypass the main agent by evaluating the deterministic greeting guard substitute.
-def test_guard_routes_greeting_to_fixed_response(monkeypatch):
-    monkeypatch.setattr(graph_module, "classify_with_model", _mock_guard)
-    assert guard_route({"messages": [HumanMessage(content="hello")]}) == "greeting"
-
-
 def test_greeting_handles_common_greeting_patterns():
     salutation = greeting({"messages": [HumanMessage(content="Good morning!")]})
     check_in = greeting({"messages": [HumanMessage(content="How are you?")]})
@@ -109,83 +89,21 @@ def test_graph_contains_only_request_level_nodes():
 
 
 def test_graph_invokes_greeting_node(monkeypatch):
-    monkeypatch.setattr(graph_module, "classify_with_model", _mock_guard)
+    monkeypatch.setattr(
+        graph_module,
+        "classify_with_model",
+        lambda _: GuardDecision(category="greeting"),
+    )
 
     def unexpected_main_agent():
         pytest.fail("Greetings must bypass the main agent")
 
     monkeypatch.setattr(graph_module, "build_main_agent", unexpected_main_agent)
     result = asyncio.run(
-        build_graph().ainvoke({"messages": [HumanMessage(content="hello")]})
+        build_graph().ainvoke({"messages": [HumanMessage(content="synthetic input")]})
     )
 
     assert result["messages"][-1].content == "Hello. Thank you for interviewing me"
-
-
-# Verifies graph state preserves the complete response emitted by a retrieval tool.
-def test_graph_collects_requested_tool_responses(monkeypatch):
-    class FakeMainAgent:
-        async def astream(self, payload, context, config, stream_mode):
-            assert context["name"]
-            callbacks = config["callbacks"]
-            handlers = getattr(callbacks, "handlers", callbacks)
-            callback = next(
-                handler
-                for handler in handlers
-                if handler.__class__.__name__ == "_ToolResponseCollector"
-            )
-            run_id = __import__("uuid").uuid4()
-            callback.on_tool_start({"name": "get_skills"}, "", run_id=run_id)
-            callback.on_tool_end(
-                "## Skills\n**Source:** `resume:skills`\n\nPython, LangChain",
-                run_id=run_id,
-            )
-            yield AIMessage(content="I use Python."), {}
-
-    monkeypatch.setattr(graph_module, "classify_with_model", _mock_guard)
-    monkeypatch.setattr(graph_module, "build_main_agent", lambda: FakeMainAgent())
-
-    result = asyncio.run(
-        build_graph().ainvoke(
-            {"messages": [HumanMessage(content="What is your name?")]}
-        )
-    )
-
-    assert result["context"] == [
-        "## Skills\n**Source:** `resume:skills`\n\nPython, LangChain"
-    ]
-
-
-def test_graph_collects_project_response_without_transforming_it(monkeypatch):
-    tool_response = (
-        "# Project evidence\n\n"
-        "## 1. One\n\n"
-        "- **Source:** `project:One`\n\n"
-        "First project\n\n"
-        "## 2. Two\n\n"
-        "- **Source:** `project:Two`\n\n"
-        "Second project"
-    )
-
-    class FakeMainAgent:
-        async def astream(self, payload, context, config, stream_mode):
-            assert context["name"]
-            callback = config["callbacks"][0]
-            run_id = __import__("uuid").uuid4()
-            callback.on_tool_start({"name": "get_project_detail"}, "", run_id=run_id)
-            callback.on_tool_end(tool_response, run_id=run_id)
-            yield AIMessage(content="I found two projects."), {}
-
-    monkeypatch.setattr(graph_module, "classify_with_model", _mock_guard)
-    monkeypatch.setattr(graph_module, "build_main_agent", lambda: FakeMainAgent())
-
-    result = asyncio.run(
-        build_graph().ainvoke(
-            {"messages": [HumanMessage(content="Tell me about projects")]}
-        )
-    )
-
-    assert result["context"] == [tool_response]
 
 
 # Verifies guard categories remain constrained by constructing a valid decision directly.

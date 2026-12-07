@@ -29,6 +29,8 @@ eval/*.jsonl
 .github/*
 !.github/skills/
 !.github/skills/**
+!.github/workflows/
+!.github/workflows/**
 AGENTS.md
 *.png
 *.svg

@@ -1,14 +1,12 @@
 import asyncio
 from importlib import import_module
-
-import pytest
 from types import SimpleNamespace
 
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
+from api.graph import build_graph, greeting, guard_route
 from api.graph.decisions import GuardDecision, classify_with_model
-from api.graph import GraphState, build_graph, greeting, guard_route
-from api.graph.main_agent import MAIN_AGENT_PROMPT
 from api.graph.resume import _profile_field_tool
 
 graph_module = import_module("api.graph.graph")
@@ -32,21 +30,24 @@ def test_profile_field_tool_formats_all_fields_as_markdown():
         "skills": "Skills",
         "highlighted_project": "Highlighted Project",
     }
-    profile = {field: f"{label} evidence\n\n- Detail" for field, label in fields.items()}
+    profile = {
+        field: f"{label} evidence\n\n- Detail" for field, label in fields.items()
+    }
     runtime = SimpleNamespace(context=profile)
 
     for field, label in fields.items():
         assert _profile_field_tool(field, runtime) == (
-            f"## {label}\n"
-            f"**Source:** `resume:{field}`\n\n"
-            f"{profile[field]}"
+            f"## {label}\n**Source:** `resume:{field}`\n\n{profile[field]}"
         )
 
 
 # Verifies interview questions reach the main route by replacing model classification with a safe decision.
 def test_guard_routes_interview_question_to_main_agent(monkeypatch):
     monkeypatch.setattr(graph_module, "classify_with_model", _mock_guard)
-    assert guard_route({"messages": [HumanMessage(content="Tell me about your projects")]}) == "safe"
+    assert (
+        guard_route({"messages": [HumanMessage(content="Tell me about your projects")]})
+        == "safe"
+    )
 
 
 # Verifies follow-ups retain earlier context by capturing the text passed to the mocked guard.
@@ -58,13 +59,15 @@ def test_guard_passes_conversation_context_for_followup(monkeypatch):
         return GuardDecision(category="safe")
 
     monkeypatch.setattr(graph_module, "classify_with_model", fake_guard)
-    route = guard_route({
-        "messages": [
-            HumanMessage(content="Tell me about your projects"),
-            AIMessage(content="I built a grounded chatbot."),
-            HumanMessage(content="What about that project?"),
-        ]
-    })
+    route = guard_route(
+        {
+            "messages": [
+                HumanMessage(content="Tell me about your projects"),
+                AIMessage(content="I built a grounded chatbot."),
+                HumanMessage(content="What about that project?"),
+            ]
+        }
+    )
 
     assert route == "safe"
     assert "Tell me about your projects" in captured["context"]
@@ -74,7 +77,10 @@ def test_guard_passes_conversation_context_for_followup(monkeypatch):
 # Verifies candidate-name questions are allowed by evaluating the deterministic safe guard substitute.
 def test_guard_allows_candidate_name_question(monkeypatch):
     monkeypatch.setattr(graph_module, "classify_with_model", _mock_guard)
-    assert guard_route({"messages": [HumanMessage(content="What is your name?")]}) == "safe"
+    assert (
+        guard_route({"messages": [HumanMessage(content="What is your name?")]})
+        == "safe"
+    )
 
 
 # Verifies greetings bypass the main agent by evaluating the deterministic greeting guard substitute.
@@ -129,13 +135,9 @@ def test_graph_collects_requested_tool_responses(monkeypatch):
                 if handler.__class__.__name__ == "_ToolResponseCollector"
             )
             run_id = __import__("uuid").uuid4()
-            callback.on_tool_start(
-                {"name": "get_skills"}, "", run_id=run_id
-            )
+            callback.on_tool_start({"name": "get_skills"}, "", run_id=run_id)
             callback.on_tool_end(
-                "## Skills\n"
-                "**Source:** `resume:skills`\n\n"
-                "Python, LangChain",
+                "## Skills\n**Source:** `resume:skills`\n\nPython, LangChain",
                 run_id=run_id,
             )
             yield AIMessage(content="I use Python."), {}
@@ -144,7 +146,9 @@ def test_graph_collects_requested_tool_responses(monkeypatch):
     monkeypatch.setattr(graph_module, "build_main_agent", lambda: FakeMainAgent())
 
     result = asyncio.run(
-        build_graph().ainvoke({"messages": [HumanMessage(content="What is your name?")]})
+        build_graph().ainvoke(
+            {"messages": [HumanMessage(content="What is your name?")]}
+        )
     )
 
     assert result["context"] == [
@@ -168,9 +172,7 @@ def test_graph_collects_project_response_without_transforming_it(monkeypatch):
             assert context["name"]
             callback = config["callbacks"][0]
             run_id = __import__("uuid").uuid4()
-            callback.on_tool_start(
-                {"name": "get_project_detail"}, "", run_id=run_id
-            )
+            callback.on_tool_start({"name": "get_project_detail"}, "", run_id=run_id)
             callback.on_tool_end(tool_response, run_id=run_id)
             yield AIMessage(content="I found two projects."), {}
 

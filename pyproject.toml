@@ -30,6 +30,7 @@ dev = [
     "soundfile>=0.12,<1",
     "safetensors>=0.4,<1",
     "httpx>=0.28.1",
+    "torch>=2.6.0,<3.0.0",
 ]
 
 [build-system]

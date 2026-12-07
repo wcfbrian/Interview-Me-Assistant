@@ -188,7 +188,7 @@ def get_project_detail(query: str) -> str:
         ]
         if section:
             lines.append(f"- **Section:** {section}")
-        lines.extend(["\n", document.page_content.strip()])
+        lines.extend(["", document.page_content.strip()])
         sections.append("\n".join(lines))
 
     return "# Project evidence\n\n" + "\n\n".join(sections)

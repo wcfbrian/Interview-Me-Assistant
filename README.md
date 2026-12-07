@@ -1,6 +1,6 @@
 # Interview-Me Assistant
 
-A LangGraph-powered interview assistant that delivers first-person responses grounded exclusively in approved resume and project evidence.
+An interview assistant that delivers first-person responses grounded exclusively in approved resume and project evidence.
 
 Key capabilities:
 

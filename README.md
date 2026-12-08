@@ -87,22 +87,27 @@ data. Keep `.env` local and never commit it.
 ## Voice Chat (Optional)
 
 Voice mode adds browser microphone transcription and synthesized replies. Text
-chat works without the TTS service or a GPU. To enable the optional local
-Qwen-TTS service, provide the voice reference files at
-`api/data/raw/voice/my_voice.wav` and
-`api/data/raw/voice/my_voice.txt`, plus an NVIDIA GPU, compatible
-driver, and NVIDIA Container Toolkit. Start the complete Compose stack with:
+chat works without the optional TTS service or a GPU. Microphone input is
+transcribed by faster-whisper on the CPU; replies use SGLang-Omni with the
+Qwen3-TTS Base model on an NVIDIA GPU. To enable voice, provide the reference
+audio and its transcript at `api/data/raw/voice/my_voice.wav` and
+`api/data/raw/voice/my_voice.txt`, and install a compatible NVIDIA driver and
+NVIDIA Container Toolkit. Start the complete Compose stack with:
 
 ```bash
 docker compose --profile voice up --build
 ```
 
-Wait until `qwen-tts` is healthy, then select **Voice**. The TTS model and
-prepared voice are cached in Docker volumes. The `voice` profile is not started
-by the default Compose command.
+The first start downloads the TTS model into a persistent Docker volume. Wait
+until `qwen-tts` is healthy, then select **Voice**. The `voice` profile is not
+started by the default Compose command. Voice output sends the local reference
+audio and transcript to SGLang-Omni for cloning. At startup, the service
+downmixes and resamples a temporary copy of the reference audio to fit the
+service's upload limit; the original file is left unchanged. There is no
+fallback to a different TTS service if it is unavailable.
 
-Speech transcription and synthesis run through local services; the conversation
-is sent to your configured chat-model provider to generate replies.
+Speech transcription and synthesis run locally; the conversation is sent to
+your configured chat-model provider to generate replies.
 
 To trace graph, agent, tool, and model runs in LangSmith, set
 `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, and `LANGSMITH_PROJECT` in `.env`.
@@ -191,8 +196,9 @@ snapshot.
 | `api/data/processed`          | Generated profile and persisted Chroma/BM25 search indexes.        |
 | `web/`                        | Next.js chat interface and same-origin API forwarders.              |
 | `api/api.py`                   | FastAPI boundary for chat, transcription, and speech synthesis.     |
-| `api/voice.py`                 | Local microphone-transcription and TTS client adapters.            |
-| `api/tts_service.py`           | Isolated GPU Qwen3-TTS service.                                    |
+| `api/voice.py`                 | Local microphone-transcription and SGLang-Omni TTS client adapters. |
+| `Dockerfile.tts`               | Optional GPU SGLang-Omni Qwen3-TTS service image.                  |
+| `qwen3-tts-omni.yaml`          | SGLang-Omni Qwen3-TTS model configuration.                         |
 | `tests`                       | Deterministic unit and integration tests.                          |
 | `eval`                        | Golden cases, DeepEval runner, cached results, and reports.        |
 

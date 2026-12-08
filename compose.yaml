@@ -5,6 +5,9 @@ services:
       - .env
     environment:
       TTS_BASE_URL: ${COMPOSE_TTS_BASE_URL:-http://qwen-tts:8000}
+      TTS_MODEL_ID: Qwen/Qwen3-TTS-12Hz-1.7B-Base
+      TTS_REFERENCE_AUDIO_PATH: /app/data/my_voice.wav
+      TTS_REFERENCE_TEXT_PATH: /app/api/data/raw/voice/my_voice.txt
       WHISPER_CACHE_DIR: /app/cache/faster-whisper
     volumes:
       - ./api/data:/app/api/data
@@ -39,16 +42,15 @@ services:
       dockerfile: Dockerfile.tts
     gpus: all
     volumes:
-      - ./api/data/raw/voice/my_voice.wav:/app/data/my_voice.wav:ro
+      - ./api/data/raw/voice/my_voice.wav:/app/data/my_voice-source.wav:ro
       - ./api/data/raw/voice/my_voice.txt:/app/data/my_voice.txt:ro
       - qwen-tts-model-cache:/models/huggingface
-      - qwen-tts-voice-clone-cache:/voice-clone
     healthcheck:
       test:
         - CMD
         - python
         - -c
-        - "import json, urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3))['ready']"
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).close()"
       interval: 30s
       timeout: 5s
       retries: 3
@@ -59,4 +61,3 @@ services:
 volumes:
   whisper-model-cache:
   qwen-tts-model-cache:
-  qwen-tts-voice-clone-cache:

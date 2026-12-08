@@ -58,6 +58,12 @@ class Settings:
     )
     tts_base_url: str = os.getenv("TTS_BASE_URL", "http://127.0.0.1:8000")
     tts_timeout_seconds: int = int(os.getenv("TTS_TIMEOUT_SECONDS", "300"))
+    tts_model_id: str = os.getenv(
+        "TTS_MODEL_ID", "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+    )
+    tts_reference_audio_path: Path = Path(
+        os.getenv("TTS_REFERENCE_AUDIO_PATH", "/app/data/my_voice.wav")
+    )
 
     def __post_init__(self) -> None:
         if self.max_voice_audio_bytes < 1:
@@ -107,6 +113,15 @@ class Settings:
             / "processed"
             / "projects"
             / self.project_bm25_index_filename
+        )
+
+    @property
+    def tts_reference_text_path(self) -> Path:
+        return Path(
+            os.getenv(
+                "TTS_REFERENCE_TEXT_PATH",
+                str(self.data_dir / "raw" / "voice" / "my_voice.txt"),
+            )
         )
 
 

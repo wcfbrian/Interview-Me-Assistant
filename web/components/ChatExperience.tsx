@@ -12,14 +12,91 @@ import type { ChatMessage, ChatMode } from "@/lib/types";
 type VoiceReply =
   | { status: "loading"; messageIndex: number; text: string }
   | { status: "error"; messageIndex: number; text: string; error: string }
-  | { status: "ready"; messageIndex: number; text: string; audioUrl: string };
+  | { status: "ready"; messageIndex: number; text: string };
+
+type VoiceTurn = {
+  messageIndex: number;
+  controller: AbortController;
+  streamedText: string;
+  enqueuedLength: number;
+  fullText: string;
+  pendingSegments: string[];
+  processing: boolean;
+  finalized: boolean;
+  failed: boolean;
+  errorMessage: string | undefined;
+  audioUrls: string[];
+  playbackIndex: number;
+  outstandingSegments: number;
+  capacityWaiters: Array<() => void>;
+  isPlaying: boolean;
+  playbackBlocked: boolean;
+};
 
 const STARTER_PROMPTS = [
   "Hi, what is your name?",
   "Tell me your story.",
 ];
 
+const MAX_BUFFERED_VOICE_SEGMENTS = 3;
+
 type Theme = "light" | "dark";
+
+function extractCompleteSentences(text: string) {
+  const sentences: string[] = [];
+  let sentenceStart = 0;
+  let consumedLength = 0;
+  let index = 0;
+
+  while (index < text.length) {
+    if (!".!?".includes(text[index])) {
+      index += 1;
+      continue;
+    }
+
+    let sentenceEnd = index + 1;
+    while (
+      sentenceEnd < text.length &&
+      `"'\u2019\u201d)]}`.includes(text[sentenceEnd])
+    ) {
+      sentenceEnd += 1;
+    }
+
+    const candidate = text.slice(sentenceStart, sentenceEnd);
+    if (
+      text[index] === "." &&
+      /(?:\b(?:mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|e\.g|i\.e)\.|\b[a-z]\.)$/i.test(
+        candidate,
+      )
+    ) {
+      index += 1;
+      continue;
+    }
+
+    if (sentenceEnd < text.length && /\s/.test(text[sentenceEnd])) {
+      const sentence = candidate.trim();
+      if (sentence) {
+        sentences.push(sentence);
+      }
+
+      let nextSentenceStart = sentenceEnd;
+      while (nextSentenceStart < text.length && /\s/.test(text[nextSentenceStart])) {
+        nextSentenceStart += 1;
+      }
+      sentenceStart = nextSentenceStart;
+      consumedLength = nextSentenceStart;
+      index = nextSentenceStart;
+      continue;
+    }
+
+    index += 1;
+  }
+
+  return {
+    sentences,
+    consumedLength,
+  };
+}
 
 function subscribeToTheme(onChange: () => void) {
   window.addEventListener("theme-change", onChange);
@@ -52,29 +129,25 @@ export default function ChatExperience() {
   const [voiceReply, setVoiceReply] = useState<VoiceReply | null>(null);
   const [playbackNotice, setPlaybackNotice] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
-  const audioUrlRef = useRef<string | null>(null);
+  const voiceTurnRef = useRef<VoiceTurn | null>(null);
+  const chatControllerRef = useRef<AbortController | null>(null);
   const endOfMessagesRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     endOfMessagesRef.current?.scrollIntoView?.({ behavior: "smooth" });
   }, [messages, voiceReply]);
 
-  useEffect(() => {
-    if (voiceReply?.status !== "ready") {
-      return;
-    }
-
-    void Promise.resolve()
-      .then(() => audioRef.current?.play())
-      .catch(() => {
-        setPlaybackNotice("Autoplay was blocked. Select replay to listen.");
-      });
-  }, [voiceReply]);
-
   useEffect(
     () => () => {
-      if (audioUrlRef.current) {
-        URL.revokeObjectURL(audioUrlRef.current);
+      chatControllerRef.current?.abort();
+      const turn = voiceTurnRef.current;
+      if (turn) {
+        voiceTurnRef.current = null;
+        turn.controller.abort();
+        audioRef.current?.pause();
+        audioRef.current?.removeAttribute("src");
+        turn.audioUrls.forEach((audioUrl) => URL.revokeObjectURL(audioUrl));
+        turn.capacityWaiters.splice(0).forEach((resolve) => resolve());
       }
     },
     [],
@@ -88,49 +161,271 @@ export default function ChatExperience() {
     );
   }
 
-  async function synthesizeReply(messageIndex: number, text: string) {
-    setVoiceReply({ status: "loading", messageIndex, text });
-    setPlaybackNotice(null);
-    try {
-      const response = await fetch("/api/voice/synthesize", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text }),
-      });
-      if (!response.ok) {
-        throw new Error(
-          await readApiError(response, "Voice output is temporarily unavailable."),
-        );
-      }
-      if (!response.headers.get("content-type")?.startsWith("audio/")) {
-        throw new Error("The voice service returned an invalid audio response.");
-      }
+  function cancelVoiceTurn() {
+    const turn = voiceTurnRef.current;
+    if (!turn) {
+      return;
+    }
 
-      const audio = await response.blob();
-      if (!audio.size) {
-        throw new Error("The voice service returned an empty audio response.");
-      }
-      if (audioUrlRef.current) {
-        URL.revokeObjectURL(audioUrlRef.current);
-      }
-      audioUrlRef.current = URL.createObjectURL(audio);
-      setVoiceReply({
-        status: "ready",
-        messageIndex,
-        text,
-        audioUrl: audioUrlRef.current,
+    voiceTurnRef.current = null;
+    turn.controller.abort();
+    audioRef.current?.pause();
+    audioRef.current?.removeAttribute("src");
+    turn.audioUrls.forEach((audioUrl) => URL.revokeObjectURL(audioUrl));
+    turn.capacityWaiters.splice(0).forEach((resolve) => resolve());
+  }
+
+  function playNextVoiceSegment(turn: VoiceTurn) {
+    if (
+      voiceTurnRef.current !== turn ||
+      turn.controller.signal.aborted ||
+      turn.isPlaying ||
+      turn.playbackBlocked
+    ) {
+      return;
+    }
+
+    const audioUrl = turn.audioUrls[turn.playbackIndex];
+    const audio = audioRef.current;
+    if (!audioUrl || !audio) {
+      return;
+    }
+
+    audio.src = audioUrl;
+    audio.currentTime = 0;
+    turn.isPlaying = true;
+    try {
+      void Promise.resolve(audio.play()).catch(() => {
+        if (voiceTurnRef.current !== turn) {
+          return;
+        }
+        turn.isPlaying = false;
+        turn.playbackBlocked = true;
+        setPlaybackNotice("Autoplay was blocked. Select play to continue.");
       });
-    } catch (caught) {
+    } catch {
+      turn.isPlaying = false;
+      turn.playbackBlocked = true;
+      setPlaybackNotice("Autoplay was blocked. Select play to continue.");
+    }
+  }
+
+  function handleVoiceSegmentEnded() {
+    const turn = voiceTurnRef.current;
+    if (!turn || !turn.isPlaying) {
+      return;
+    }
+
+    turn.isPlaying = false;
+    turn.playbackIndex += 1;
+    turn.outstandingSegments = Math.max(0, turn.outstandingSegments - 1);
+    turn.capacityWaiters.splice(0).forEach((resolve) => resolve());
+    playNextVoiceSegment(turn);
+  }
+
+  function finishVoiceSynthesis(turn: VoiceTurn) {
+    if (
+      voiceTurnRef.current !== turn ||
+      !turn.finalized ||
+      turn.failed ||
+      turn.processing ||
+      turn.pendingSegments.length
+    ) {
+      return;
+    }
+
+    if (!turn.audioUrls.length) {
       setVoiceReply({
         status: "error",
-        messageIndex,
-        text,
-        error:
-          caught instanceof Error
-            ? caught.message
-            : "Voice output is temporarily unavailable.",
+        messageIndex: turn.messageIndex,
+        text: turn.fullText,
+        error: "The voice service returned no audio. Please try again.",
+      });
+      return;
+    }
+
+    setVoiceReply({
+      status: "ready",
+      messageIndex: turn.messageIndex,
+      text: turn.fullText,
+    });
+  }
+
+  async function waitForVoiceCapacity(turn: VoiceTurn) {
+    while (
+      turn.outstandingSegments >= MAX_BUFFERED_VOICE_SEGMENTS &&
+      voiceTurnRef.current === turn &&
+      !turn.controller.signal.aborted &&
+      !turn.failed
+    ) {
+      await new Promise<void>((resolve) => {
+        turn.capacityWaiters.push(resolve);
       });
     }
+
+    return (
+      voiceTurnRef.current === turn &&
+      !turn.controller.signal.aborted &&
+      !turn.failed
+    );
+  }
+
+  async function processVoiceQueue(turn: VoiceTurn) {
+    if (turn.processing || voiceTurnRef.current !== turn) {
+      return;
+    }
+
+    turn.processing = true;
+    try {
+      while (
+        turn.pendingSegments.length &&
+        voiceTurnRef.current === turn &&
+        !turn.controller.signal.aborted
+      ) {
+        const text = turn.pendingSegments.shift()!;
+        const response = await fetch("/api/voice/synthesize", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text }),
+          signal: turn.controller.signal,
+        });
+        if (!response.ok) {
+          throw new Error(
+            await readApiError(response, "Voice output is temporarily unavailable."),
+          );
+        }
+        if (!response.headers.get("content-type")?.startsWith("audio/")) {
+          throw new Error("The voice service returned an invalid audio response.");
+        }
+
+        const audio = await response.blob();
+        if (!audio.size) {
+          throw new Error("The voice service returned an empty audio response.");
+        }
+        if (
+          voiceTurnRef.current !== turn ||
+          turn.controller.signal.aborted
+        ) {
+          return;
+        }
+
+        turn.audioUrls.push(URL.createObjectURL(audio));
+        playNextVoiceSegment(turn);
+      }
+    } catch (caught) {
+      if (
+        voiceTurnRef.current !== turn ||
+        turn.controller.signal.aborted
+      ) {
+        return;
+      }
+
+      turn.failed = true;
+      turn.errorMessage =
+        caught instanceof Error
+          ? caught.message
+          : "Voice output is temporarily unavailable.";
+      turn.pendingSegments = [];
+      turn.capacityWaiters.splice(0).forEach((resolve) => resolve());
+      setVoiceReply({
+        status: "error",
+        messageIndex: turn.messageIndex,
+        text: turn.fullText || turn.streamedText,
+        error: turn.errorMessage,
+      });
+    } finally {
+      turn.processing = false;
+      finishVoiceSynthesis(turn);
+    }
+  }
+
+  async function enqueueVoiceSegment(turn: VoiceTurn, text: string) {
+    const segment = text.trim();
+    if (!segment || turn.failed || voiceTurnRef.current !== turn) {
+      return false;
+    }
+    if (!(await waitForVoiceCapacity(turn))) {
+      return false;
+    }
+
+    turn.outstandingSegments += 1;
+    turn.pendingSegments.push(segment);
+    void processVoiceQueue(turn);
+    return true;
+  }
+
+  function createVoiceTurn(messageIndex: number, text = "") {
+    const turn: VoiceTurn = {
+      messageIndex,
+      controller: new AbortController(),
+      streamedText: "",
+      enqueuedLength: 0,
+      fullText: text,
+      pendingSegments: [],
+      processing: false,
+      finalized: false,
+      failed: false,
+      errorMessage: undefined,
+      audioUrls: [],
+      playbackIndex: 0,
+      outstandingSegments: 0,
+      capacityWaiters: [],
+      isPlaying: false,
+      playbackBlocked: false,
+    };
+    voiceTurnRef.current = turn;
+    setVoiceReply({ status: "loading", messageIndex, text });
+    setPlaybackNotice(null);
+    return turn;
+  }
+
+  async function queueStreamedSentences(turn: VoiceTurn, text: string) {
+    turn.streamedText += text;
+    const pendingText = turn.streamedText.slice(turn.enqueuedLength);
+    const { sentences, consumedLength } = extractCompleteSentences(pendingText);
+    turn.enqueuedLength += consumedLength;
+    for (const sentence of sentences) {
+      if (!(await enqueueVoiceSegment(turn, sentence))) {
+        break;
+      }
+    }
+  }
+
+  async function finalizeVoiceTurn(turn: VoiceTurn, text: string) {
+    const queuedPrefix = turn.streamedText.slice(0, turn.enqueuedLength);
+    if (!text.startsWith(queuedPrefix)) {
+      cancelVoiceTurn();
+      setVoiceReply({
+        status: "error",
+        messageIndex: turn.messageIndex,
+        text,
+        error: "The streamed response changed before voice playback. Please retry.",
+      });
+      return;
+    }
+
+    turn.fullText = text;
+    turn.finalized = true;
+    if (turn.failed) {
+      setVoiceReply({
+        status: "error",
+        messageIndex: turn.messageIndex,
+        text,
+        error: turn.errorMessage ?? "Voice output is temporarily unavailable.",
+      });
+      return;
+    }
+
+    await enqueueVoiceSegment(turn, text.slice(queuedPrefix.length));
+    finishVoiceSynthesis(turn);
+  }
+
+  async function retryVoiceReply(messageIndex: number, text: string) {
+    cancelVoiceTurn();
+    const turn = createVoiceTurn(messageIndex, text);
+    turn.finalized = true;
+    await enqueueVoiceSegment(turn, text);
+    finishVoiceSynthesis(turn);
   }
 
   async function submitMessage(content: string) {
@@ -139,60 +434,80 @@ export default function ChatExperience() {
       return;
     }
 
+    cancelVoiceTurn();
     const history: ChatMessage[] = [...messages, { role: "user", content: prompt }];
     const assistantIndex = history.length;
     setMessages([...history, { role: "assistant", content: "" }]);
     setSending(true);
     setChatError(null);
-    if (audioUrlRef.current) {
-      URL.revokeObjectURL(audioUrlRef.current);
-      audioUrlRef.current = null;
-    }
     setVoiceReply(null);
+    const chatController = new AbortController();
+    chatControllerRef.current = chatController;
+    const voiceTurn = mode === "Voice" ? createVoiceTurn(assistantIndex) : null;
 
     let completedContent: string | undefined;
+    let streamedContent = "";
     try {
       const response = await fetch("/api/chat/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mode, messages: history }),
+        signal: chatController.signal,
       });
 
-      let streamedContent = "";
       for await (const event of readChatStream(response)) {
         if (event.type === "token") {
           streamedContent += event.text;
           updateAssistantMessage(assistantIndex, streamedContent);
+          if (voiceTurn) {
+            await queueStreamedSentences(voiceTurn, event.text);
+          }
         } else if (event.type === "complete") {
           completedContent = event.content;
           updateAssistantMessage(assistantIndex, event.content);
         } else {
           setChatError(event.message);
+          cancelVoiceTurn();
+          setVoiceReply(null);
           break;
         }
       }
 
-      if (mode === "Voice" && completedContent !== undefined) {
-        await synthesizeReply(assistantIndex, completedContent);
+      if (voiceTurn && voiceTurnRef.current === voiceTurn) {
+        await finalizeVoiceTurn(voiceTurn, completedContent ?? streamedContent);
       }
     } catch (caught) {
-      setChatError(
-        caught instanceof Error
-          ? caught.message
-          : "The assistant could not complete this response. Please try again.",
-      );
+      if (!chatController.signal.aborted) {
+        setChatError(
+          caught instanceof Error
+            ? caught.message
+            : "The assistant could not complete this response. Please try again.",
+        );
+        cancelVoiceTurn();
+        setVoiceReply(null);
+      }
     } finally {
-      setSending(false);
+      if (chatControllerRef.current === chatController) {
+        chatControllerRef.current = null;
+      }
+      if (!chatController.signal.aborted) {
+        setSending(false);
+      }
     }
   }
 
   async function replayVoiceReply() {
-    try {
-      await audioRef.current?.play();
-      setPlaybackNotice(null);
-    } catch {
-      setPlaybackNotice("Playback could not start. Please try again.");
+    const turn = voiceTurnRef.current;
+    if (!turn?.audioUrls.length) {
+      return;
     }
+
+    audioRef.current?.pause();
+    turn.isPlaying = false;
+    turn.playbackIndex = 0;
+    turn.playbackBlocked = false;
+    setPlaybackNotice(null);
+    playNextVoiceSegment(turn);
   }
 
   function restartInterview() {
@@ -200,11 +515,7 @@ export default function ChatExperience() {
       return;
     }
 
-    audioRef.current?.pause();
-    if (audioUrlRef.current) {
-      URL.revokeObjectURL(audioUrlRef.current);
-      audioUrlRef.current = null;
-    }
+    cancelVoiceTurn();
     setMessages([]);
     setChatError(null);
     setVoiceReply(null);
@@ -301,8 +612,28 @@ export default function ChatExperience() {
                   )}
                   {voiceReply?.messageIndex === index && (
                     <div className="voice-reply">
+                      <audio
+                        className="sr-only"
+                        ref={audioRef}
+                        aria-label="Voice reply audio"
+                        preload="auto"
+                        onEnded={handleVoiceSegmentEnded}
+                      />
                       {voiceReply.status === "loading" && (
-                        <span role="status">Preparing your voice reply…</span>
+                        <>
+                          <span role="status">Preparing your voice reply…</span>
+                          {playbackNotice && (
+                            <>
+                              <span role="status">{playbackNotice}</span>
+                              <button
+                                type="button"
+                                onClick={() => void replayVoiceReply()}
+                              >
+                                Play voice reply
+                              </button>
+                            </>
+                          )}
+                        </>
                       )}
                       {voiceReply.status === "error" && (
                         <>
@@ -312,7 +643,7 @@ export default function ChatExperience() {
                           <button
                             type="button"
                             onClick={() =>
-                              void synthesizeReply(
+                              void retryVoiceReply(
                                 voiceReply.messageIndex,
                                 voiceReply.text,
                               )
@@ -324,13 +655,6 @@ export default function ChatExperience() {
                       )}
                       {voiceReply.status === "ready" && (
                         <>
-                          <audio
-                            className="sr-only"
-                            ref={audioRef}
-                            src={voiceReply.audioUrl}
-                            aria-label="Voice reply audio"
-                            preload="auto"
-                          />
                           <button
                             type="button"
                             onClick={() => void replayVoiceReply()}

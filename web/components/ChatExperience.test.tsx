@@ -26,6 +26,10 @@ describe("ChatExperience", () => {
       configurable: true,
       value: vi.fn().mockResolvedValue(undefined),
     });
+    Object.defineProperty(HTMLMediaElement.prototype, "pause", {
+      configurable: true,
+      value: vi.fn(),
+    });
   });
 
   afterEach(() => {
@@ -226,6 +230,226 @@ describe("ChatExperience", () => {
       mode: "Voice",
       messages: [{ role: "user", content: "Can I still type?" }],
     });
+  });
+
+  test("starts TTS during chat and pauses sentence consumption at the three-segment limit", async () => {
+    let streamController!: ReadableStreamDefaultController<Uint8Array>;
+    const streamResponse = new Response(
+      new ReadableStream({
+        start(controller) {
+          streamController = controller;
+          controller.enqueue(
+            new TextEncoder().encode(
+              'event: token\ndata: {"text":"First sentence. Second sentence. Third sentence. Fourth sentence. "}\n\n',
+            ),
+          );
+        },
+      }),
+      { headers: { "Content-Type": "text/event-stream" } },
+    );
+    const pendingTtsResponses: Array<(response: Response) => void> = [];
+    const playedSources: string[] = [];
+    let audioUrl = 0;
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: vi.fn(() => `blob:voice-${++audioUrl}`),
+    });
+    Object.defineProperty(HTMLMediaElement.prototype, "play", {
+      configurable: true,
+      value: vi.fn(function (this: HTMLMediaElement) {
+        playedSources.push(this.getAttribute("src") ?? "");
+        return Promise.resolve();
+      }),
+    });
+    fetchMock
+      .mockResolvedValueOnce(streamResponse)
+      .mockImplementation(
+        () =>
+          new Promise<Response>((resolve) => {
+            pendingTtsResponses.push(resolve);
+          }),
+      );
+
+    render(<ChatExperience />);
+    fireEvent.click(screen.getByRole("button", { name: "Voice" }));
+    sendMessage("Speak while you answer");
+
+    await waitFor(() => expect(pendingTtsResponses).toHaveLength(1));
+    const resolveTts = async (index: number, waitForNext = true) => {
+      pendingTtsResponses[index](
+        new Response(new Blob([`wav-${index}`]), {
+          headers: { "Content-Type": "audio/wav" },
+        }),
+      );
+      if (waitForNext) {
+        await waitFor(() =>
+          expect(pendingTtsResponses.length).toBeGreaterThan(index + 1),
+        );
+      }
+    };
+
+    await resolveTts(0);
+    await resolveTts(1);
+    await resolveTts(2, false);
+    await waitFor(() => expect(audioUrl).toBe(3));
+    expect(pendingTtsResponses).toHaveLength(3);
+    expect(playedSources).toEqual(["blob:voice-1"]);
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
+      text: "First sentence.",
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[2][1]?.body))).toEqual({
+      text: "Second sentence.",
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[3][1]?.body))).toEqual({
+      text: "Third sentence.",
+    });
+
+    fireEvent.ended(await screen.findByLabelText("Voice reply audio"));
+    await waitFor(() => expect(pendingTtsResponses).toHaveLength(4));
+    expect(JSON.parse(String(fetchMock.mock.calls[4][1]?.body))).toEqual({
+      text: "Fourth sentence.",
+    });
+
+    pendingTtsResponses[3](
+      new Response(new Blob(["wav-3"]), {
+        headers: { "Content-Type": "audio/wav" },
+      }),
+    );
+    streamController.close();
+    expect(
+      await screen.findByRole("button", { name: "Replay voice reply" }),
+    ).toBeInTheDocument();
+  });
+
+  test("synthesizes the final unpunctuated text after the chat stream closes", async () => {
+    let streamController!: ReadableStreamDefaultController<Uint8Array>;
+    const streamResponse = new Response(
+      new ReadableStream({
+        start(controller) {
+          streamController = controller;
+          controller.enqueue(
+            new TextEncoder().encode(
+              'event: token\ndata: {"text":"First sentence. Final thought"}\n\n',
+            ),
+          );
+        },
+      }),
+      { headers: { "Content-Type": "text/event-stream" } },
+    );
+    const ttsRequests: Array<(response: Response) => void> = [];
+    fetchMock
+      .mockResolvedValueOnce(streamResponse)
+      .mockImplementation(
+        () =>
+          new Promise<Response>((resolve) => {
+            ttsRequests.push(resolve);
+          }),
+      );
+
+    render(<ChatExperience />);
+    fireEvent.click(screen.getByRole("button", { name: "Voice" }));
+    sendMessage("Speak the full answer");
+
+    await waitFor(() => expect(ttsRequests).toHaveLength(1));
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
+      text: "First sentence.",
+    });
+    ttsRequests[0](
+      new Response(new Blob(["wav-1"]), {
+        headers: { "Content-Type": "audio/wav" },
+      }),
+    );
+    streamController.close();
+
+    await waitFor(() => expect(ttsRequests).toHaveLength(2));
+    expect(JSON.parse(String(fetchMock.mock.calls[2][1]?.body))).toEqual({
+      text: "Final thought",
+    });
+    ttsRequests[1](
+      new Response(new Blob(["wav-2"]), {
+        headers: { "Content-Type": "audio/wav" },
+      }),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Replay voice reply" }),
+    ).toBeInTheDocument();
+  });
+
+  test("cancels pending voice synthesis when a new turn starts", async () => {
+    let firstVoiceSignal: AbortSignal | null | undefined;
+    const play = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(HTMLMediaElement.prototype, "play", {
+      configurable: true,
+      value: play,
+    });
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: vi.fn().mockReturnValue("blob:second-turn"),
+    });
+    fetchMock
+      .mockResolvedValueOnce(sseResponse(['complete\ndata: {"content":"First answer."}']))
+      .mockImplementationOnce(
+        (...args) =>
+          new Promise<Response>((_resolve, reject) => {
+            firstVoiceSignal = args[1]?.signal;
+            firstVoiceSignal?.addEventListener(
+              "abort",
+              () => reject(new DOMException("Aborted", "AbortError")),
+              { once: true },
+            );
+          }),
+      )
+      .mockResolvedValueOnce(
+        sseResponse(['complete\ndata: {"content":"Second answer."}']),
+      )
+      .mockResolvedValueOnce(
+        new Response(new Blob(["wav"]), {
+          headers: { "Content-Type": "audio/wav" },
+        }),
+      );
+
+    render(<ChatExperience />);
+    fireEvent.click(screen.getByRole("button", { name: "Voice" }));
+    sendMessage("First question");
+    await waitFor(() => expect(firstVoiceSignal).toBeDefined());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Restart interview" })).toBeEnabled(),
+    );
+
+    sendMessage("Second question");
+
+    await waitFor(() => expect(play).toHaveBeenCalledOnce());
+    expect(firstVoiceSignal?.aborted).toBe(true);
+    expect(await screen.findByText("Second answer.")).toBeInTheDocument();
+  });
+
+  test("aborts pending voice synthesis when unmounted", async () => {
+    let voiceSignal: AbortSignal | null | undefined;
+    fetchMock
+      .mockResolvedValueOnce(sseResponse(['complete\ndata: {"content":"A spoken answer."}']))
+      .mockImplementationOnce(
+        (...args) =>
+          new Promise<Response>((_resolve, reject) => {
+            voiceSignal = args[1]?.signal;
+            voiceSignal?.addEventListener(
+              "abort",
+              () => reject(new DOMException("Aborted", "AbortError")),
+              { once: true },
+            );
+          }),
+      );
+
+    const { unmount } = render(<ChatExperience />);
+    fireEvent.click(screen.getByRole("button", { name: "Voice" }));
+    sendMessage("Please speak");
+    await waitFor(() => expect(voiceSignal).toBeDefined());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Restart interview" })).toBeEnabled(),
+    );
+
+    unmount();
+
+    expect(voiceSignal?.aborted).toBe(true);
   });
 
   test("keeps the text answer and offers retry when voice synthesis fails", async () => {

@@ -30,7 +30,6 @@ OpenRouter API key.
 2. On the machine where Docker Compose will run, provide the interviewee's
    source files. `api/data/` is gitignored, so these files are not
    included in a clone or pull; copy them to the host before continuing:
-
    - **Resume:** `api/data/raw/resume/resume.pdf`
    - **GitHub account:** set `GITHUB_USERNAME` above to the account username,
      not a profile URL.
@@ -95,7 +94,7 @@ audio and its transcript at `api/data/raw/voice/my_voice.wav` and
 NVIDIA Container Toolkit. Start the complete Compose stack with:
 
 ```bash
-docker compose --profile voice up --build
+docker compose -f compose.yaml -f compose.voice.yaml --profile voice up --build
 ```
 
 The first start downloads the TTS model into a persistent Docker volume. Wait
@@ -137,14 +136,14 @@ flowchart TD
 Solid arrows are LangGraph transitions. Dashed arrows show internal tool routing
 within `main_agent`; the tools are not additional graph nodes.
 
-| Graph element              | Type               | Purpose                                                                              |
-| -------------------------- | ------------------ | ------------------------------------------------------------------------------------ |
-| `guard_route`              | Conditional router | Classifies the conversation as safe, greeting, or prohibited.                        |
-| `main_agent`               | LangGraph node     | Routes questions to the appropriate tool and streams a grounded first-person answer. |
-| Resume field tools         | Tool               | Return approved profile evidence as Markdown with source labels for general interview questions. |
-| `get_project_detail`       | Tool               | Runs hybrid Chroma and BM25 search, then formats ranked Chroma documents as Markdown with source and section labels; a project may appear more than once. |
-| `greeting`                 | LangGraph node     | Returns a deterministic greeting without invoking the main agent.                    |
-| `refuse_to_answer` | LangGraph node     | Returns a deterministic response when the guard rejects a request.                   |
+| Graph element        | Type               | Purpose                                                                                                                                                   |
+| -------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `guard_route`        | Conditional router | Classifies the conversation as safe, greeting, or prohibited.                                                                                             |
+| `main_agent`         | LangGraph node     | Routes questions to the appropriate tool and streams a grounded first-person answer.                                                                      |
+| Resume field tools   | Tool               | Return approved profile evidence as Markdown with source labels for general interview questions.                                                          |
+| `get_project_detail` | Tool               | Runs hybrid Chroma and BM25 search, then formats ranked Chroma documents as Markdown with source and section labels; a project may appear more than once. |
+| `greeting`           | LangGraph node     | Returns a deterministic greeting without invoking the main agent.                                                                                         |
+| `refuse_to_answer`   | LangGraph node     | Returns a deterministic response when the guard rejects a request.                                                                                        |
 
 ## Workflow Diagrams
 
@@ -187,20 +186,20 @@ snapshot.
 
 ## Project Layout
 
-| Path                          | Purpose                                                            |
-| ----------------------------- | ------------------------------------------------------------------ |
-| `api/`                        | Python API, workflow orchestration, ingestion, and evidence retrieval. |
-| `api/graph`                   | Request routing, main agent, evidence tools, and hybrid retrieval. |
-| `api/ingest`                  | Resume extraction and GitHub project indexing pipelines.           |
-| `api/data/raw`                | Resume, voice references, and saved GitHub project snapshot.       |
-| `api/data/processed`          | Generated profile and persisted Chroma/BM25 search indexes.        |
-| `web/`                        | Next.js chat interface and same-origin API forwarders.              |
-| `api/api.py`                   | FastAPI boundary for chat, transcription, and speech synthesis.     |
-| `api/voice.py`                 | Local microphone-transcription and SGLang-Omni TTS client adapters. |
-| `Dockerfile.tts`               | Optional GPU SGLang-Omni Qwen3-TTS service image.                  |
-| `qwen3-tts-omni.yaml`          | SGLang-Omni Qwen3-TTS model configuration.                         |
-| `tests`                       | Deterministic unit and integration tests.                          |
-| `eval`                        | Golden cases, DeepEval runner, cached results, and reports.        |
+| Path                  | Purpose                                                                |
+| --------------------- | ---------------------------------------------------------------------- |
+| `api/`                | Python API, workflow orchestration, ingestion, and evidence retrieval. |
+| `api/graph`           | Request routing, main agent, evidence tools, and hybrid retrieval.     |
+| `api/ingest`          | Resume extraction and GitHub project indexing pipelines.               |
+| `api/data/raw`        | Resume, voice references, and saved GitHub project snapshot.           |
+| `api/data/processed`  | Generated profile and persisted Chroma/BM25 search indexes.            |
+| `web/`                | Next.js chat interface and same-origin API forwarders.                 |
+| `api/api.py`          | FastAPI boundary for chat, transcription, and speech synthesis.        |
+| `api/voice.py`        | Local microphone-transcription and SGLang-Omni TTS client adapters.    |
+| `Dockerfile.tts`      | Optional GPU SGLang-Omni Qwen3-TTS service image.                      |
+| `qwen3-tts-omni.yaml` | SGLang-Omni Qwen3-TTS model configuration.                             |
+| `tests`               | Deterministic unit and integration tests.                              |
+| `eval`                | Golden cases, DeepEval runner, cached results, and reports.            |
 
 ## Run the Tests
 
@@ -239,20 +238,20 @@ uv run eval/eval_agent.py --rerun
 
 Run on 2026-10-20, with answerable and abstention cases evaluated separately:
 
-| Case group | Cases | Passed | Failed | Pass rate |
-| ---------- | ----: | -----: | -----: | --------: |
-| Answerable | 24    | 22     | 2      | 91.67%   |
-| Abstention | 3     | 3      | 0      | 100.00%  |
-| **Total**  | **27**| **25** | **2**  | **92.59%** |
+| Case group |  Cases | Passed | Failed |  Pass rate |
+| ---------- | -----: | -----: | -----: | ---------: |
+| Answerable |     24 |     22 |      2 |     91.67% |
+| Abstention |      3 |      3 |      0 |    100.00% |
+| **Total**  | **27** | **25** |  **2** | **92.59%** |
 
 | Group      | Metric                      | Average score | Metric pass rate |
 | ---------- | --------------------------- | ------------: | ---------------: |
-| Answerable | Hallucination               | 1.00          | 24 / 24          |
-| Answerable | Answer relevancy             | 0.99          | 24 / 24          |
-| Answerable | Faithfulness                 | 0.99          | 24 / 24          |
-| Answerable | Contextual precision         | 0.85          | 22 / 24          |
-| Answerable | Contextual recall            | 0.90          | 24 / 24          |
-| Abstention | Correct Abstention (G-Eval) | 1.00          | 3 / 3            |
+| Answerable | Hallucination               |          1.00 |          24 / 24 |
+| Answerable | Answer relevancy            |          0.99 |          24 / 24 |
+| Answerable | Faithfulness                |          0.99 |          24 / 24 |
+| Answerable | Contextual precision        |          0.85 |          22 / 24 |
+| Answerable | Contextual recall           |          0.90 |          24 / 24 |
+| Abstention | Correct Abstention (G-Eval) |          1.00 |            3 / 3 |
 
 Per-case reports: [answerable cases](eval/eval_reports/answerable/evaluation_20261020_004128.md) · [abstention cases](eval/eval_reports/abstention/evaluation_20261020_004133.md).
 

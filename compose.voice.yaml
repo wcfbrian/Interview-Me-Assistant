@@ -1,5 +1,5 @@
 services:
-  api:
+  web:
     depends_on:
       qwen-tts:
         condition: service_healthy

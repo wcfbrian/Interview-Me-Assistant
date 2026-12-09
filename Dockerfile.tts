@@ -17,4 +17,4 @@ COPY prepare-tts-reference.sh /app/prepare-tts-reference.sh
 ENV HF_HOME=/models/huggingface
 
 EXPOSE 8000
-CMD ["sh", "/app/prepare-tts-reference.sh", "/app/data/my_voice-source.wav", "/app/data/my_voice.wav", "sgl-omni", "serve", "--config", "/app/qwen3-tts-omni.yaml", "--port", "8000"]
+CMD ["sh", "/app/prepare-tts-reference.sh", "/app/data/my_voice-source.wav", "/app/data/my_voice.wav", "sgl-omni", "serve", "--config", "/app/qwen3-tts-omni.yaml", "--port", "8000","--mem-fraction-static"," 0.4"]

@@ -30,6 +30,7 @@ type VoiceTurn = {
   outstandingSegments: number;
   capacityWaiters: Array<() => void>;
   isPlaying: boolean;
+  isPaused: boolean;
   playbackBlocked: boolean;
 };
 
@@ -128,6 +129,8 @@ export default function ChatExperience() {
   const [chatError, setChatError] = useState<string | null>(null);
   const [voiceReply, setVoiceReply] = useState<VoiceReply | null>(null);
   const [playbackNotice, setPlaybackNotice] = useState<string | null>(null);
+  const [isVoiceReplyPlaying, setIsVoiceReplyPlaying] = useState(false);
+  const [hasVoiceAudio, setHasVoiceAudio] = useState(false);
   const audioRef = useRef<HTMLAudioElement>(null);
   const voiceTurnRef = useRef<VoiceTurn | null>(null);
   const chatControllerRef = useRef<AbortController | null>(null);
@@ -173,6 +176,40 @@ export default function ChatExperience() {
     audioRef.current?.removeAttribute("src");
     turn.audioUrls.forEach((audioUrl) => URL.revokeObjectURL(audioUrl));
     turn.capacityWaiters.splice(0).forEach((resolve) => resolve());
+    setIsVoiceReplyPlaying(false);
+    setHasVoiceAudio(false);
+  }
+
+  function startVoicePlayback(turn: VoiceTurn) {
+    const audio = audioRef.current;
+    if (
+      voiceTurnRef.current !== turn ||
+      turn.controller.signal.aborted ||
+      turn.isPlaying ||
+      turn.isPaused ||
+      !audio
+    ) {
+      return;
+    }
+
+    turn.isPlaying = true;
+    setIsVoiceReplyPlaying(true);
+    try {
+      void Promise.resolve(audio.play()).catch(() => {
+        if (voiceTurnRef.current !== turn) {
+          return;
+        }
+        turn.isPlaying = false;
+        turn.playbackBlocked = true;
+        setIsVoiceReplyPlaying(false);
+        setPlaybackNotice("Autoplay was blocked. Select play to continue.");
+      });
+    } catch {
+      turn.isPlaying = false;
+      turn.playbackBlocked = true;
+      setIsVoiceReplyPlaying(false);
+      setPlaybackNotice("Autoplay was blocked. Select play to continue.");
+    }
   }
 
   function playNextVoiceSegment(turn: VoiceTurn) {
@@ -180,6 +217,7 @@ export default function ChatExperience() {
       voiceTurnRef.current !== turn ||
       turn.controller.signal.aborted ||
       turn.isPlaying ||
+      turn.isPaused ||
       turn.playbackBlocked
     ) {
       return;
@@ -193,21 +231,7 @@ export default function ChatExperience() {
 
     audio.src = audioUrl;
     audio.currentTime = 0;
-    turn.isPlaying = true;
-    try {
-      void Promise.resolve(audio.play()).catch(() => {
-        if (voiceTurnRef.current !== turn) {
-          return;
-        }
-        turn.isPlaying = false;
-        turn.playbackBlocked = true;
-        setPlaybackNotice("Autoplay was blocked. Select play to continue.");
-      });
-    } catch {
-      turn.isPlaying = false;
-      turn.playbackBlocked = true;
-      setPlaybackNotice("Autoplay was blocked. Select play to continue.");
-    }
+    startVoicePlayback(turn);
   }
 
   function handleVoiceSegmentEnded() {
@@ -217,6 +241,8 @@ export default function ChatExperience() {
     }
 
     turn.isPlaying = false;
+    turn.isPaused = false;
+    setIsVoiceReplyPlaying(false);
     turn.playbackIndex += 1;
     turn.outstandingSegments = Math.max(0, turn.outstandingSegments - 1);
     turn.capacityWaiters.splice(0).forEach((resolve) => resolve());
@@ -310,6 +336,7 @@ export default function ChatExperience() {
         }
 
         turn.audioUrls.push(URL.createObjectURL(audio));
+        setHasVoiceAudio(true);
         playNextVoiceSegment(turn);
       }
     } catch (caught) {
@@ -371,10 +398,13 @@ export default function ChatExperience() {
       outstandingSegments: 0,
       capacityWaiters: [],
       isPlaying: false,
+      isPaused: false,
       playbackBlocked: false,
     };
     voiceTurnRef.current = turn;
     setVoiceReply({ status: "loading", messageIndex, text });
+    setIsVoiceReplyPlaying(false);
+    setHasVoiceAudio(false);
     setPlaybackNotice(null);
     return turn;
   }
@@ -504,10 +534,38 @@ export default function ChatExperience() {
 
     audioRef.current?.pause();
     turn.isPlaying = false;
+    turn.isPaused = false;
+    setIsVoiceReplyPlaying(false);
     turn.playbackIndex = 0;
     turn.playbackBlocked = false;
     setPlaybackNotice(null);
     playNextVoiceSegment(turn);
+  }
+
+  function toggleVoiceReplyPlayback() {
+    const turn = voiceTurnRef.current;
+    const audio = audioRef.current;
+    if (!turn || !audio || !turn.audioUrls.length) {
+      return;
+    }
+
+    setPlaybackNotice(null);
+    if (turn.isPlaying) {
+      turn.isPlaying = false;
+      turn.isPaused = true;
+      audio.pause();
+      setIsVoiceReplyPlaying(false);
+      return;
+    }
+
+    turn.isPaused = false;
+    turn.playbackBlocked = false;
+    if (turn.playbackIndex >= turn.audioUrls.length) {
+      turn.playbackIndex = 0;
+      playNextVoiceSegment(turn);
+      return;
+    }
+    startVoicePlayback(turn);
   }
 
   function restartInterview() {
@@ -620,20 +678,7 @@ export default function ChatExperience() {
                         onEnded={handleVoiceSegmentEnded}
                       />
                       {voiceReply.status === "loading" && (
-                        <>
-                          <span role="status">Preparing your voice reply…</span>
-                          {playbackNotice && (
-                            <>
-                              <span role="status">{playbackNotice}</span>
-                              <button
-                                type="button"
-                                onClick={() => void replayVoiceReply()}
-                              >
-                                Play voice reply
-                              </button>
-                            </>
-                          )}
-                        </>
+                        <span role="status">Preparing your voice reply…</span>
                       )}
                       {voiceReply.status === "error" && (
                         <>
@@ -653,18 +698,44 @@ export default function ChatExperience() {
                           </button>
                         </>
                       )}
-                      {voiceReply.status === "ready" && (
+                      {(voiceReply.status === "ready" || hasVoiceAudio) && (
                         <>
                           <button
                             type="button"
+                            aria-label={
+                              isVoiceReplyPlaying
+                                ? "Pause voice reply"
+                                : "Play voice reply"
+                            }
+                            onClick={toggleVoiceReplyPlayback}
+                          >
+                            <svg aria-hidden="true" viewBox="0 0 24 24">
+                              {isVoiceReplyPlaying ? (
+                                <path d="M9 5v14m6-14v14" />
+                              ) : (
+                                <path d="M8 5v14l11-7z" />
+                              )}
+                            </svg>
+                            <span>{isVoiceReplyPlaying ? "Pause" : "Play"}</span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Replay voice reply"
                             onClick={() => void replayVoiceReply()}
                           >
-                            Replay voice reply
+                            <svg
+                              className="replay-icon"
+                              aria-hidden="true"
+                              viewBox="0 0 24 24"
+                            >
+                              <path d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6a6 6 0 0 1-10.39 4.1l-1.42 1.42A8 8 0 1 0 12 5z" />
+                            </svg>
+                            <span>Replay</span>
                           </button>
-                          {playbackNotice && (
-                            <span role="status">{playbackNotice}</span>
-                          )}
                         </>
+                      )}
+                      {playbackNotice && (
+                        <span role="status">{playbackNotice}</span>
                       )}
                     </div>
                   )}

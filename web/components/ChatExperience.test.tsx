@@ -36,20 +36,16 @@ describe("ChatExperience", () => {
     vi.unstubAllGlobals();
   });
 
-  test("welcomes interviewers and suggests interviewer-style questions", () => {
+  test("welcomes interviewers and offers starter prompts", () => {
     render(<ChatExperience />);
 
     expect(
       screen.getByRole("heading", { name: "You're the interviewer." }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", {
-        name: /ask me a behavioral interview question/i,
-      }),
+      screen.getByRole("button", { name: "Hi, what is your name?" }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: /interview me for a specific role/i }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Tell me your story." })).toBeInTheDocument();
     expect(
       screen.getByText(/I'm your AI candidate/i),
     ).toBeInTheDocument();
@@ -289,11 +285,28 @@ describe("ChatExperience", () => {
     };
 
     await resolveTts(0);
+    const pauseButton = await screen.findByRole("button", {
+      name: "Pause voice reply",
+    });
+    const replayButton = screen.getByRole("button", {
+      name: "Replay voice reply",
+    });
+    expect(replayButton.querySelector("svg")).toBeInTheDocument();
+
+    fireEvent.click(pauseButton);
+    expect(
+      await screen.findByRole("button", { name: "Play voice reply" }),
+    ).toBeInTheDocument();
+    expect(replayButton).toBeInTheDocument();
+
     await resolveTts(1);
+    expect(playedSources).toEqual(["blob:voice-1"]);
+    fireEvent.click(screen.getByRole("button", { name: "Play voice reply" }));
+
     await resolveTts(2, false);
     await waitFor(() => expect(audioUrl).toBe(3));
     expect(pendingTtsResponses).toHaveLength(3);
-    expect(playedSources).toEqual(["blob:voice-1"]);
+    expect(playedSources).toEqual(["blob:voice-1", "blob:voice-1"]);
     expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
       text: "First sentence.",
     });
@@ -510,6 +523,84 @@ describe("ChatExperience", () => {
     expect(
       screen.getByRole("button", { name: "Replay voice reply" }),
     ).toBeInTheDocument();
+  });
+
+  test("pauses and resumes in place and replays from the beginning", async () => {
+    const play = vi.fn().mockResolvedValue(undefined);
+    const pause = vi.fn();
+    Object.defineProperty(HTMLMediaElement.prototype, "play", {
+      configurable: true,
+      value: play,
+    });
+    Object.defineProperty(HTMLMediaElement.prototype, "pause", {
+      configurable: true,
+      value: pause,
+    });
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: vi.fn().mockReturnValue("blob:voice-reply"),
+    });
+    fetchMock
+      .mockResolvedValueOnce(sseResponse(['complete\ndata: {"content":"A spoken answer."}']))
+      .mockResolvedValueOnce(
+        new Response(new Blob(["wav"]), {
+          headers: { "Content-Type": "audio/wav" },
+        }),
+      );
+
+    render(<ChatExperience />);
+    fireEvent.click(screen.getByRole("button", { name: "Voice" }));
+    sendMessage("Please speak your answer");
+
+    const pauseButton = await screen.findByRole("button", {
+      name: "Pause voice reply",
+    });
+    const audio = screen.getByLabelText<HTMLAudioElement>("Voice reply audio");
+    audio.currentTime = 12;
+
+    fireEvent.click(pauseButton);
+    expect(pause).toHaveBeenCalled();
+    expect(audio.currentTime).toBe(12);
+
+    fireEvent.click(screen.getByRole("button", { name: "Play voice reply" }));
+    expect(play).toHaveBeenCalledTimes(2);
+    expect(audio.currentTime).toBe(12);
+
+    fireEvent.click(screen.getByRole("button", { name: "Replay voice reply" }));
+    expect(play).toHaveBeenCalledTimes(3);
+    expect(audio.currentTime).toBe(0);
+  });
+
+  test("offers play after autoplay is blocked", async () => {
+    const play = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Autoplay blocked"))
+      .mockResolvedValue(undefined);
+    Object.defineProperty(HTMLMediaElement.prototype, "play", {
+      configurable: true,
+      value: play,
+    });
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: vi.fn().mockReturnValue("blob:voice-reply"),
+    });
+    fetchMock
+      .mockResolvedValueOnce(sseResponse(['complete\ndata: {"content":"A spoken answer."}']))
+      .mockResolvedValueOnce(
+        new Response(new Blob(["wav"]), {
+          headers: { "Content-Type": "audio/wav" },
+        }),
+      );
+
+    render(<ChatExperience />);
+    fireEvent.click(screen.getByRole("button", { name: "Voice" }));
+    sendMessage("Please speak your answer");
+
+    await screen.findByRole("button", { name: "Replay voice reply" });
+    fireEvent.click(screen.getByRole("button", { name: "Play voice reply" }));
+
+    await screen.findByRole("button", { name: "Pause voice reply" });
+    expect(play).toHaveBeenCalledTimes(2);
   });
 
   test("persists the selected theme", async () => {

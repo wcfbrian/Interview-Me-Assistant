@@ -355,6 +355,9 @@ textarea:focus-visible {
 .voice-reply button,
 .voice-error button {
   padding: 6px 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   border: 1px solid var(--line);
   border-radius: 999px;
   color: var(--accent-dark);
@@ -362,6 +365,22 @@ textarea:focus-visible {
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
+}
+
+.voice-reply button svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.voice-reply button .replay-icon {
+  fill: currentColor;
+  stroke: none;
 }
 
 .voice-reply button:hover,

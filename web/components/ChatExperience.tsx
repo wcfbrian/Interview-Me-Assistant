@@ -39,7 +39,7 @@ const STARTER_PROMPTS = [
   "Tell me your story.",
 ];
 
-const MAX_BUFFERED_VOICE_SEGMENTS = 3;
+const MAX_ACTIVE_VOICE_SEGMENTS = 3;
 
 type Theme = "light" | "dark";
 
@@ -279,7 +279,7 @@ export default function ChatExperience() {
 
   async function waitForVoiceCapacity(turn: VoiceTurn) {
     while (
-      turn.outstandingSegments >= MAX_BUFFERED_VOICE_SEGMENTS &&
+      turn.outstandingSegments >= MAX_ACTIVE_VOICE_SEGMENTS &&
       voiceTurnRef.current === turn &&
       !turn.controller.signal.aborted &&
       !turn.failed
@@ -308,7 +308,12 @@ export default function ChatExperience() {
         voiceTurnRef.current === turn &&
         !turn.controller.signal.aborted
       ) {
+        if (!(await waitForVoiceCapacity(turn))) {
+          break;
+        }
+
         const text = turn.pendingSegments.shift()!;
+        turn.outstandingSegments += 1;
         const response = await fetch("/api/voice/synthesize", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -366,16 +371,12 @@ export default function ChatExperience() {
     }
   }
 
-  async function enqueueVoiceSegment(turn: VoiceTurn, text: string) {
+  function enqueueVoiceSegment(turn: VoiceTurn, text: string) {
     const segment = text.trim();
     if (!segment || turn.failed || voiceTurnRef.current !== turn) {
       return false;
     }
-    if (!(await waitForVoiceCapacity(turn))) {
-      return false;
-    }
 
-    turn.outstandingSegments += 1;
     turn.pendingSegments.push(segment);
     void processVoiceQueue(turn);
     return true;
@@ -409,13 +410,13 @@ export default function ChatExperience() {
     return turn;
   }
 
-  async function queueStreamedSentences(turn: VoiceTurn, text: string) {
+  function queueStreamedSentences(turn: VoiceTurn, text: string) {
     turn.streamedText += text;
     const pendingText = turn.streamedText.slice(turn.enqueuedLength);
     const { sentences, consumedLength } = extractCompleteSentences(pendingText);
     turn.enqueuedLength += consumedLength;
     for (const sentence of sentences) {
-      if (!(await enqueueVoiceSegment(turn, sentence))) {
+      if (!enqueueVoiceSegment(turn, sentence)) {
         break;
       }
     }
@@ -446,7 +447,7 @@ export default function ChatExperience() {
       return;
     }
 
-    await enqueueVoiceSegment(turn, text.slice(queuedPrefix.length));
+    enqueueVoiceSegment(turn, text.slice(queuedPrefix.length));
     finishVoiceSynthesis(turn);
   }
 
@@ -454,7 +455,7 @@ export default function ChatExperience() {
     cancelVoiceTurn();
     const turn = createVoiceTurn(messageIndex, text);
     turn.finalized = true;
-    await enqueueVoiceSegment(turn, text);
+    enqueueVoiceSegment(turn, text);
     finishVoiceSynthesis(turn);
   }
 
@@ -490,7 +491,7 @@ export default function ChatExperience() {
           streamedContent += event.text;
           updateAssistantMessage(assistantIndex, streamedContent);
           if (voiceTurn) {
-            await queueStreamedSentences(voiceTurn, event.text);
+            queueStreamedSentences(voiceTurn, event.text);
           }
         } else if (event.type === "complete") {
           completedContent = event.content;
@@ -602,7 +603,7 @@ export default function ChatExperience() {
               <path d="M22 20.5 26 24v-8" />
             </svg>
           </span>
-          <span>Interview Me</span>
+          <span>Talk With Me</span>
         </button>
         <button
           className="theme-toggle"

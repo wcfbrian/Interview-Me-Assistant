@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import ChatExperience from "./ChatExperience";
 
@@ -332,6 +332,52 @@ describe("ChatExperience", () => {
     expect(
       await screen.findByRole("button", { name: "Replay voice reply" }),
     ).toBeInTheDocument();
+  });
+
+  test("renders later SSE tokens while voice capacity is full", async () => {
+    let streamController!: ReadableStreamDefaultController<Uint8Array>;
+    const streamResponse = new Response(
+      new ReadableStream({
+        start(controller) {
+          streamController = controller;
+          controller.enqueue(
+            new TextEncoder().encode(
+              'event: token\ndata: {"text":"First sentence. Second sentence. Third sentence. "}\n\n',
+            ),
+          );
+        },
+      }),
+      { headers: { "Content-Type": "text/event-stream" } },
+    );
+    const pendingTtsResponses: Array<(response: Response) => void> = [];
+    fetchMock
+      .mockResolvedValueOnce(streamResponse)
+      .mockImplementation(
+        () =>
+          new Promise<Response>((resolve) => {
+            pendingTtsResponses.push(resolve);
+          }),
+      );
+
+    render(<ChatExperience />);
+    fireEvent.click(screen.getByRole("button", { name: "Voice" }));
+    sendMessage("Speak while you answer");
+
+    await waitFor(() => expect(pendingTtsResponses).toHaveLength(1));
+    await act(async () => {
+      streamController.enqueue(
+        new TextEncoder().encode(
+          'event: token\ndata: {"text":"Fourth sentence. "}\n\nevent: token\ndata: {"text":"Fifth sentence. "}\n\n',
+        ),
+      );
+    });
+
+    expect(
+      await screen.findByText(
+        "First sentence. Second sentence. Third sentence. Fourth sentence. Fifth sentence.",
+      ),
+    ).toBeInTheDocument();
+    expect(pendingTtsResponses).toHaveLength(1);
   });
 
   test("synthesizes the final unpunctuated text after the chat stream closes", async () => {

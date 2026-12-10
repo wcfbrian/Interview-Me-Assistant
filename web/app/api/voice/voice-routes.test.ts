@@ -22,7 +22,7 @@ describe("voice API routes", () => {
         headers: { "Content-Type": "application/json" },
       }),
     );
-    const boundary = "ama-audio-boundary";
+    const boundary = "interview-assitant-audio-boundary";
     const body = [
       `--${boundary}`,
       'Content-Disposition: form-data; name="audio"; filename="recording.webm"',
@@ -36,7 +36,9 @@ describe("voice API routes", () => {
     const response = await transcribe(
       new Request("http://localhost/api/voice/transcribe", {
         method: "POST",
-        headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` },
+        headers: {
+          "Content-Type": `multipart/form-data; boundary=${boundary}`,
+        },
         body,
       }),
     );
@@ -48,7 +50,9 @@ describe("voice API routes", () => {
     );
     expect(new TextDecoder().decode(options?.body as ArrayBuffer)).toBe(body);
     expect(response.status).toBe(413);
-    await expect(response.json()).resolves.toEqual({ detail: "Audio is too large." });
+    await expect(response.json()).resolves.toEqual({
+      detail: "Audio is too large.",
+    });
   });
 
   test("preserves synthesized audio content and media type", async () => {

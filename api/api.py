@@ -49,7 +49,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     yield
 
 
-app = FastAPI(title="Interview Me API", lifespan=lifespan)
+app = FastAPI(title="Talk With Me API", lifespan=lifespan)
 
 
 def _sse_event(event: str, payload: dict[str, str]) -> str:

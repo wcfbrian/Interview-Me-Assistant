@@ -117,7 +117,7 @@ async def chat_stream(
         for message in payload.messages
     ]
     return StreamingResponse(
-        _stream_chat(request.app.state.graph, messages, payload.mode),
+        content=_stream_chat(request.app.state.graph, messages, payload.mode),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

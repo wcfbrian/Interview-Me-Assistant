@@ -22,7 +22,7 @@ describe("voice API routes", () => {
         headers: { "Content-Type": "application/json" },
       }),
     );
-    const boundary = "interview-assitant-audio-boundary";
+    const boundary = "interview-assistant-audio-boundary";
     const body = [
       `--${boundary}`,
       'Content-Disposition: form-data; name="audio"; filename="recording.webm"',

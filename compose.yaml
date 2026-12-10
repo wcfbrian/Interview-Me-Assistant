@@ -1,4 +1,4 @@
-name: interview-assitant
+name: interview-assistant
 
 services:
   api:
@@ -39,7 +39,7 @@ services:
 
   qwen-tts:
     profiles: ["voice"]
-    container_name: interview-assitant-qwen-tts-1
+    container_name: interview-assistant-qwen-tts-1
     build:
       context: .
       dockerfile: Dockerfile.tts

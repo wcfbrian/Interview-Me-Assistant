@@ -1,5 +1,5 @@
 [project]
-name = "interview-me-assistant"
+name = "take-with-me"
 version = "0.1.0"
 description = "A grounded interview assistant represented by a LangGraph agent."
 requires-python = ">=3.11"

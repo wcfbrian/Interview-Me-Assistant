@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { POST as transcribe } from "./transcribe/route";
 import { POST as synthesize } from "./synthesize/route";
 
-describe("voice API routes", () => {
+describe("voice synthesis API route", () => {
   const fetchMock = vi.fn<typeof fetch>();
 
   beforeEach(() => {
@@ -13,46 +12,6 @@ describe("voice API routes", () => {
   afterEach(() => {
     delete process.env.API_BASE_URL;
     vi.unstubAllGlobals();
-  });
-
-  test("forwards multipart audio and propagates transcription status", async () => {
-    fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ detail: "Audio is too large." }), {
-        status: 413,
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
-    const boundary = "interview-assistant-audio-boundary";
-    const body = [
-      `--${boundary}`,
-      'Content-Disposition: form-data; name="audio"; filename="recording.webm"',
-      "Content-Type: audio/webm",
-      "",
-      "audio bytes",
-      `--${boundary}--`,
-      "",
-    ].join("\r\n");
-
-    const response = await transcribe(
-      new Request("http://localhost/api/voice/transcribe", {
-        method: "POST",
-        headers: {
-          "Content-Type": `multipart/form-data; boundary=${boundary}`,
-        },
-        body,
-      }),
-    );
-
-    const [url, options] = fetchMock.mock.calls[0];
-    expect(String(url)).toBe("http://api:8000/voice/transcribe");
-    expect(new Headers(options?.headers).get("content-type")).toBe(
-      `multipart/form-data; boundary=${boundary}`,
-    );
-    expect(new TextDecoder().decode(options?.body as ArrayBuffer)).toBe(body);
-    expect(response.status).toBe(413);
-    await expect(response.json()).resolves.toEqual({
-      detail: "Audio is too large.",
-    });
   });
 
   test("preserves synthesized audio content and media type", async () => {

@@ -44,6 +44,7 @@ export async function forwardToApi(
       method: "POST",
       headers,
       body,
+      signal: request.signal,
       cache: "no-store",
     });
     const responseHeaders = new Headers();

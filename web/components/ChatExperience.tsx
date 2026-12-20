@@ -1,12 +1,12 @@
 "use client";
 
+import { HttpAgent, type AudioPart, type Message, type AgentSubscriber } from "@ag-ui/client";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import ChatComposer from "./ChatComposer";
 import VoiceRecorder from "./VoiceRecorder";
 import { readApiError } from "@/lib/api-error";
-import { readChatStream } from "@/lib/chat-stream";
 import type { ChatMessage, ChatMode } from "@/lib/types";
 
 type VoiceReply =
@@ -116,6 +116,47 @@ function getServerThemeSnapshot(): Theme {
   return "light";
 }
 
+function bytesToBase64(bytes: Uint8Array) {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(
+      ...bytes.subarray(offset, offset + chunkSize),
+    );
+  }
+  return btoa(binary);
+}
+
+async function encodeAudioPart(audio: Blob): Promise<AudioPart> {
+  if (!audio.type.startsWith("audio/")) {
+    throw new Error("The recording has an unsupported audio format.");
+  }
+  return {
+    type: "audio",
+    source: {
+      type: "data",
+      value: bytesToBase64(new Uint8Array(await audio.arrayBuffer())),
+      mimeType: audio.type,
+    },
+  };
+}
+
+function toChatMessages(messages: Message[]): ChatMessage[] {
+  return messages.map((message) => {
+    if (
+      (message.role !== "user" && message.role !== "assistant") ||
+      typeof message.content !== "string"
+    ) {
+      throw new Error("The assistant returned an invalid response.");
+    }
+    return {
+      id: message.id,
+      role: message.role,
+      content: message.content,
+    };
+  });
+}
+
 export default function ChatExperience() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [mode, setMode] = useState<ChatMode>("Text");
@@ -134,6 +175,7 @@ export default function ChatExperience() {
   const audioRef = useRef<HTMLAudioElement>(null);
   const voiceTurnRef = useRef<VoiceTurn | null>(null);
   const chatControllerRef = useRef<AbortController | null>(null);
+  const threadIdRef = useRef<string | null>(null);
   const endOfMessagesRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -162,6 +204,10 @@ export default function ChatExperience() {
         messageIndex === index ? { ...message, content } : message,
       ),
     );
+  }
+
+  function removeAssistantMessage(id: string) {
+    setMessages((current) => current.filter((message) => message.id !== id));
   }
 
   function cancelVoiceTurn() {
@@ -459,16 +505,25 @@ export default function ChatExperience() {
     finishVoiceSynthesis(turn);
   }
 
-  async function submitMessage(content: string) {
+  async function submitMessage(content: string, audio?: Blob) {
     const prompt = content.trim();
-    if (!prompt || sending) {
+    if ((!prompt && !audio) || sending) {
       return;
     }
 
     cancelVoiceTurn();
-    const history: ChatMessage[] = [...messages, { role: "user", content: prompt }];
-    const assistantIndex = history.length;
-    setMessages([...history, { role: "assistant", content: "" }]);
+    const userMessage: ChatMessage = {
+      id: crypto.randomUUID(),
+      role: "user",
+      content: audio ? "Voice message" : prompt,
+    };
+    const history = [...messages, userMessage];
+    let assistantIndex = history.length;
+    const assistantId = crypto.randomUUID();
+    setMessages([
+      ...history,
+      { id: assistantId, role: "assistant", content: "" },
+    ]);
     setSending(true);
     setChatError(null);
     setVoiceReply(null);
@@ -476,36 +531,82 @@ export default function ChatExperience() {
     chatControllerRef.current = chatController;
     const voiceTurn = mode === "Voice" ? createVoiceTurn(assistantIndex) : null;
 
-    let completedContent: string | undefined;
     let streamedContent = "";
     try {
-      const response = await fetch("/api/chat/stream", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode, messages: history }),
-        signal: chatController.signal,
-      });
-
-      for await (const event of readChatStream(response)) {
-        if (event.type === "token") {
-          streamedContent += event.text;
+      const threadId = threadIdRef.current ?? crypto.randomUUID();
+      threadIdRef.current = threadId;
+      const requestMessages: Message[] = [
+        ...messages,
+        {
+          id: userMessage.id,
+          role: "user",
+          content: audio ? [await encodeAudioPart(audio)] : prompt,
+        },
+      ];
+      let terminalEventReceived = false;
+      let runError: string | undefined;
+      const subscriber: AgentSubscriber = {
+        onMessagesSnapshotEvent: ({ event }) => {
+          const transcript = toChatMessages(event.messages);
+          assistantIndex = transcript.length;
+          setMessages([
+            ...transcript,
+            { id: assistantId, role: "assistant", content: "" },
+          ]);
+        },
+        onTextMessageContentEvent: ({ event }) => {
+          streamedContent += event.delta;
           updateAssistantMessage(assistantIndex, streamedContent);
           if (voiceTurn) {
-            queueStreamedSentences(voiceTurn, event.text);
+            queueStreamedSentences(voiceTurn, event.delta);
           }
-        } else if (event.type === "complete") {
-          completedContent = event.content;
-          updateAssistantMessage(assistantIndex, event.content);
-        } else {
-          setChatError(event.message);
-          cancelVoiceTurn();
-          setVoiceReply(null);
-          break;
-        }
+        },
+        onRunFinishedEvent: () => {
+          terminalEventReceived = true;
+        },
+        onRunErrorEvent: ({ event }) => {
+          terminalEventReceived = true;
+          runError = event.message;
+        },
+      };
+      const agent = new HttpAgent({
+        url: "/api/agent",
+        threadId,
+        initialMessages: requestMessages,
+        fetch: async (url, init) => {
+          const response = await fetch(url, init);
+          if (!response.ok) {
+            throw new Error(
+              await readApiError(
+                response,
+                "The assistant could not complete this response.",
+              ),
+            );
+          }
+          return response;
+        },
+      });
+      await agent.runAgent(
+        {
+          runId: crypto.randomUUID(),
+          forwardedProps: { mode },
+          abortController: chatController,
+        },
+        subscriber,
+      );
+      if (!terminalEventReceived) {
+        throw new Error("The assistant returned an incomplete response.");
+      }
+      if (runError !== undefined) {
+        setChatError(runError);
+        removeAssistantMessage(assistantId);
+        cancelVoiceTurn();
+        setVoiceReply(null);
+        return;
       }
 
       if (voiceTurn && voiceTurnRef.current === voiceTurn) {
-        await finalizeVoiceTurn(voiceTurn, completedContent ?? streamedContent);
+        await finalizeVoiceTurn(voiceTurn, streamedContent);
       }
     } catch (caught) {
       if (!chatController.signal.aborted) {
@@ -514,6 +615,7 @@ export default function ChatExperience() {
             ? caught.message
             : "The assistant could not complete this response. Please try again.",
         );
+        removeAssistantMessage(assistantId);
         cancelVoiceTurn();
         setVoiceReply(null);
       }
@@ -576,6 +678,7 @@ export default function ChatExperience() {
 
     cancelVoiceTurn();
     setMessages([]);
+    threadIdRef.current = null;
     setChatError(null);
     setVoiceReply(null);
     setPlaybackNotice(null);
@@ -775,7 +878,7 @@ export default function ChatExperience() {
             </div>
             {mode === "Voice" && (
               <VoiceRecorder
-                onTranscript={(transcript) => void submitMessage(transcript)}
+                onAudio={(audio) => void submitMessage("", audio)}
               />
             )}
           </div>

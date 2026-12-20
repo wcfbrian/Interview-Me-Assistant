@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { POST } from "./route";
 
-describe("POST /api/chat/stream", () => {
+describe("POST /api/agent", () => {
   const fetchMock = vi.fn<typeof fetch>();
 
   beforeEach(() => {
@@ -16,17 +16,19 @@ describe("POST /api/chat/stream", () => {
 
   test("forwards the chat body and preserves the streamed response", async () => {
     const body = JSON.stringify({
-      mode: "Text",
-      messages: [{ role: "user", content: "Hello" }],
+      threadId: "thread-1",
+      runId: "run-1",
+      messages: [{ id: "message-1", role: "user", content: "Hello" }],
+      forwardedProps: { mode: "Text" },
     });
     fetchMock.mockResolvedValueOnce(
-      new Response('event: complete\ndata: {"content":"Hi"}\n\n', {
+      new Response('data: {"type":"RUN_FINISHED","threadId":"thread-1","runId":"run-1"}\n\n', {
         headers: { "Content-Type": "text/event-stream" },
       }),
     );
 
     const response = await POST(
-      new Request("http://localhost/api/chat/stream", {
+      new Request("http://localhost/api/agent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body,
@@ -35,7 +37,7 @@ describe("POST /api/chat/stream", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, options] = fetchMock.mock.calls[0];
-    expect(String(url)).toBe("http://api:8000/chat/stream");
+    expect(String(url)).toBe("http://api:8000/agent");
     expect(options?.method).toBe("POST");
     expect(new Headers(options?.headers).get("content-type")).toBe(
       "application/json",
@@ -44,8 +46,26 @@ describe("POST /api/chat/stream", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("Content-Type")).toBe("text/event-stream");
     await expect(response.text()).resolves.toBe(
-      'event: complete\ndata: {"content":"Hi"}\n\n',
+      'data: {"type":"RUN_FINISHED","threadId":"thread-1","runId":"run-1"}\n\n',
     );
+  });
+
+  test("forwards the request abort signal to the Python API", async () => {
+    const controller = new AbortController();
+    const request = new Request("http://localhost/api/agent", {
+      method: "POST",
+      body: JSON.stringify({ threadId: "thread-1", runId: "run-1", messages: [] }),
+      signal: controller.signal,
+    });
+    const requestSignal = request.signal;
+    fetchMock.mockResolvedValueOnce(new Response("ok"));
+
+    await POST(request);
+
+    const [, options] = fetchMock.mock.calls[0];
+    expect(options?.signal).toBe(requestSignal);
+    controller.abort();
+    expect(requestSignal.aborted).toBe(true);
   });
 
   test("preserves upstream error status and body", async () => {
@@ -57,10 +77,10 @@ describe("POST /api/chat/stream", () => {
     );
 
     const response = await POST(
-      new Request("http://localhost/api/chat/stream", {
+      new Request("http://localhost/api/agent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "Text", messages: [] }),
+        body: JSON.stringify({ threadId: "thread-1", runId: "run-1", messages: [] }),
       }),
     );
 
@@ -72,9 +92,9 @@ describe("POST /api/chat/stream", () => {
     delete process.env.API_BASE_URL;
 
     const response = await POST(
-      new Request("http://localhost/api/chat/stream", {
+      new Request("http://localhost/api/agent", {
         method: "POST",
-        body: JSON.stringify({ mode: "Text", messages: [] }),
+        body: JSON.stringify({ threadId: "thread-1", runId: "run-1", messages: [] }),
       }),
     );
 
@@ -89,9 +109,9 @@ describe("POST /api/chat/stream", () => {
     process.env.API_BASE_URL = "ftp://api:8000";
 
     const response = await POST(
-      new Request("http://localhost/api/chat/stream", {
+      new Request("http://localhost/api/agent", {
         method: "POST",
-        body: JSON.stringify({ mode: "Text", messages: [] }),
+        body: JSON.stringify({ threadId: "thread-1", runId: "run-1", messages: [] }),
       }),
     );
 
@@ -107,9 +127,9 @@ describe("POST /api/chat/stream", () => {
     fetchMock.mockRejectedValueOnce(new Error("connection refused"));
 
     const response = await POST(
-      new Request("http://localhost/api/chat/stream", {
+      new Request("http://localhost/api/agent", {
         method: "POST",
-        body: JSON.stringify({ mode: "Text", messages: [] }),
+        body: JSON.stringify({ threadId: "thread-1", runId: "run-1", messages: [] }),
       }),
     );
 

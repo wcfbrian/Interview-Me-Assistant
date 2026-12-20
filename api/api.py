@@ -1,15 +1,35 @@
 """HTTP API for the interview assistant web client."""
 
 from contextlib import asynccontextmanager, nullcontext
-import json
+import base64
+import binascii
 import logging
-from typing import Annotated, AsyncIterator, Literal
+from typing import AsyncIterator
+from uuid import uuid4
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from ag_ui.core import (
+    AssistantMessage,
+    AudioPart,
+    DataSource,
+    EventType,
+    MessagesSnapshotEvent,
+    RunAgentInput,
+    RunErrorEvent,
+    RunFinishedEvent,
+    RunStartedEvent,
+    TextMessageContentEvent,
+    TextMessageEndEvent,
+    TextMessageStartEvent,
+    TextPart,
+    UserMessage,
+)
+from ag_ui.encoder import EventEncoder
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 from langchain_core.messages import AIMessage, HumanMessage
 from langsmith.run_helpers import tracing_context
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from api.artifacts import validate_data_artifacts
 from api.config import settings
@@ -22,16 +42,6 @@ from api.voice import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-class ChatMessage(BaseModel):
-    role: Literal["user", "assistant"]
-    content: str = Field(min_length=1)
-
-
-class ChatRequest(BaseModel):
-    mode: Literal["Text", "Voice"]
-    messages: list[ChatMessage] = Field(min_length=1)
 
 
 class SynthesisRequest(BaseModel):
@@ -52,30 +62,165 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="Talk With Me API", lifespan=lifespan)
 
 
-def _sse_event(event: str, payload: dict[str, str]) -> str:
-    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+class UnsupportedInputError(ValueError):
+    """A valid AG-UI request contains input this agent does not support."""
 
 
-async def _stream_chat(
+def _text_content(content: object) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list) and all(isinstance(part, TextPart) for part in content):
+        return "".join(part.text for part in content)
+    raise UnsupportedInputError("This agent only supports text and inline audio input.")
+
+
+def _normalize_messages(
+    payload: RunAgentInput,
+) -> tuple[
+    list[HumanMessage | AIMessage],
+    list[UserMessage | AssistantMessage],
+    bool,
+]:
+    messages = payload.messages
+    if not messages:
+        raise HTTPException(status_code=422, detail="At least one message is required.")
+    if not isinstance(messages[-1], UserMessage):
+        raise UnsupportedInputError("The final message must be from the user.")
+
+    graph_messages: list[HumanMessage | AIMessage] = []
+    normalized_messages: list[UserMessage | AssistantMessage] = []
+    transcribed_audio = False
+    for index, message in enumerate(messages):
+        if isinstance(message, UserMessage):
+            if isinstance(message.content, list) and any(
+                isinstance(part, AudioPart) for part in message.content
+            ):
+                if index != len(messages) - 1 or len(message.content) != 1:
+                    raise UnsupportedInputError(
+                        "Audio input must be the final message and contain one audio part."
+                    )
+                audio_part = message.content[0]
+                if not isinstance(audio_part, AudioPart) or not isinstance(
+                    audio_part.source, DataSource
+                ):
+                    raise UnsupportedInputError(
+                        "Only inline audio data sources are supported."
+                    )
+                if not audio_part.source.mime_type.startswith("audio/"):
+                    raise UnsupportedInputError("The audio input must use an audio MIME type.")
+                try:
+                    audio_bytes = base64.b64decode(
+                        audio_part.source.value,
+                        validate=True,
+                    )
+                except (binascii.Error, ValueError) as exc:
+                    raise UnsupportedInputError(
+                        "The inline audio data is not valid base64."
+                    ) from exc
+                if not audio_bytes or len(audio_bytes) > settings.max_voice_audio_bytes:
+                    raise UnsupportedInputError(
+                        "The inline audio is empty or exceeds the configured size limit."
+                    )
+                transcript = transcribe_audio(audio_bytes)
+                transcribed_audio = True
+                normalized = UserMessage(
+                    id=message.id,
+                    role="user",
+                    content=transcript,
+                )
+                graph_messages.append(HumanMessage(content=transcript))
+                normalized_messages.append(normalized)
+                continue
+
+            content = _text_content(message.content)
+            graph_messages.append(HumanMessage(content=content))
+            normalized_messages.append(
+                UserMessage(id=message.id, role="user", content=content)
+            )
+        elif isinstance(message, AssistantMessage) and isinstance(message.content, str):
+            graph_messages.append(AIMessage(content=message.content))
+            normalized_messages.append(
+                AssistantMessage(
+                    id=message.id,
+                    role="assistant",
+                    content=message.content,
+                )
+            )
+        else:
+            raise UnsupportedInputError(
+                "This agent supports only user and assistant text messages."
+            )
+
+    return graph_messages, normalized_messages, transcribed_audio
+
+
+async def _stream_agent(
     graph,
-    messages: list[HumanMessage | AIMessage],
-    mode: Literal["Text", "Voice"],
+    payload: RunAgentInput,
+    encoder: EventEncoder,
 ) -> AsyncIterator[str]:
+    def encode(event) -> str:
+        return encoder.encode(event)
+
+    yield encode(
+        RunStartedEvent(
+            type=EventType.RUN_STARTED,
+            thread_id=payload.thread_id,
+            run_id=payload.run_id,
+        )
+    )
+
+    forwarded_props = payload.forwarded_props
+    voice_mode = (
+        isinstance(forwarded_props, dict)
+        and forwarded_props.get("mode") == "Voice"
+    )
+    message_id = str(uuid4())
     final_message: AIMessage | None = None
+    streamed_text = False
+    text_message_open = False
     trace_context = (
-        tracing_context(enabled=False) if mode == "Voice" else nullcontext()
+        tracing_context(enabled=False) if voice_mode else nullcontext()
     )
 
     try:
+        messages, normalized_messages, transcribed_audio = await run_in_threadpool(
+            _normalize_messages,
+            payload,
+        )
+        if transcribed_audio:
+            yield encode(
+                MessagesSnapshotEvent(
+                    type=EventType.MESSAGES_SNAPSHOT,
+                    messages=normalized_messages,
+                )
+            )
+
+        yield encode(
+            TextMessageStartEvent(
+                type=EventType.TEXT_MESSAGE_START,
+                message_id=message_id,
+                role="assistant",
+            )
+        )
+        text_message_open = True
         with trace_context:
             async for stream_mode, update in graph.astream(
                 {"messages": messages},
                 stream_mode=["custom", "updates"],
-                config={"callbacks": []} if mode == "Voice" else None,
+                config={"callbacks": []} if voice_mode else None,
             ):
                 if stream_mode == "custom":
                     text = str(update)
-                    yield _sse_event("token", {"text": text})
+                    if text:
+                        streamed_text = True
+                        yield encode(
+                            TextMessageContentEvent(
+                                type=EventType.TEXT_MESSAGE_CONTENT,
+                                message_id=message_id,
+                                delta=text,
+                            )
+                        )
                     continue
 
                 for node_update in update.values():
@@ -85,12 +230,77 @@ async def _stream_chat(
 
         if final_message is None:
             final_message = AIMessage(content="No response generated.")
-        yield _sse_event("complete", {"content": str(final_message.content)})
+        if not streamed_text:
+            fallback_text = str(final_message.content)
+            if fallback_text:
+                yield encode(
+                    TextMessageContentEvent(
+                        type=EventType.TEXT_MESSAGE_CONTENT,
+                        message_id=message_id,
+                        delta=fallback_text,
+                    )
+                )
+        text_message_open = False
+        yield encode(
+            TextMessageEndEvent(
+                type=EventType.TEXT_MESSAGE_END,
+                message_id=message_id,
+            )
+        )
+        yield encode(
+            RunFinishedEvent(
+                type=EventType.RUN_FINISHED,
+                thread_id=payload.thread_id,
+                run_id=payload.run_id,
+            )
+        )
+    except UnsupportedInputError as exc:
+        if text_message_open:
+            text_message_open = False
+            yield encode(
+                TextMessageEndEvent(
+                    type=EventType.TEXT_MESSAGE_END,
+                    message_id=message_id,
+                )
+            )
+        yield encode(
+            RunErrorEvent(
+                type=EventType.RUN_ERROR,
+                message=str(exc),
+                code="UNSUPPORTED_INPUT",
+            )
+        )
+    except VoiceInputError as exc:
+        if text_message_open:
+            text_message_open = False
+            yield encode(
+                TextMessageEndEvent(
+                    type=EventType.TEXT_MESSAGE_END,
+                    message_id=message_id,
+                )
+            )
+        yield encode(
+            RunErrorEvent(
+                type=EventType.RUN_ERROR,
+                message=str(exc),
+                code="VOICE_INPUT_ERROR",
+            )
+        )
     except Exception:
         logger.exception("Chat stream failed")
-        yield _sse_event(
-            "error",
-            {"message": "The assistant could not complete this response. Please try again."},
+        if text_message_open:
+            text_message_open = False
+            yield encode(
+                TextMessageEndEvent(
+                    type=EventType.TEXT_MESSAGE_END,
+                    message_id=message_id,
+                )
+            )
+        yield encode(
+            RunErrorEvent(
+                type=EventType.RUN_ERROR,
+                message="The assistant could not complete this response. Please try again.",
+            )
         )
 
 
@@ -99,41 +309,19 @@ async def healthz() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.post("/chat/stream")
-async def chat_stream(
-    payload: ChatRequest,
+@app.post("/agent")
+async def run_agent(
+    payload: RunAgentInput,
     request: Request,
 ) -> StreamingResponse:
-    if payload.messages[-1].role != "user":
-        raise HTTPException(
-            status_code=422,
-            detail="The last message must be from the user.",
-        )
-
-    messages = [
-        HumanMessage(content=message.content)
-        if message.role == "user"
-        else AIMessage(content=message.content)
-        for message in payload.messages
-    ]
+    if not payload.messages:
+        raise HTTPException(status_code=422, detail="At least one message is required.")
+    encoder = EventEncoder(accept=request.headers.get("accept"))
     return StreamingResponse(
-        content=_stream_chat(request.app.state.graph, messages, payload.mode),
-        media_type="text/event-stream",
+        content=_stream_agent(request.app.state.graph, payload, encoder),
+        media_type=encoder.get_content_type(),
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
-
-
-@app.post("/voice/transcribe")
-def voice_transcribe(
-    audio: Annotated[UploadFile, File()],
-) -> dict[str, str]:
-    try:
-        audio_bytes = audio.file.read(settings.max_voice_audio_bytes + 1)
-        return {"transcript": transcribe_audio(audio_bytes)}
-    except VoiceInputError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    finally:
-        audio.file.close()
 
 
 @app.post("/voice/synthesize")

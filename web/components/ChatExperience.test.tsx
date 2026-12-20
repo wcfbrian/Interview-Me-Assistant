@@ -2,11 +2,79 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import ChatExperience from "./ChatExperience";
 
-function sseResponse(events: string[]) {
+const THREAD_ID = "thread-1";
+const RUN_ID = "run-1";
+const MESSAGE_ID = "assistant-1";
+
+type TestEvent = Record<string, unknown>;
+
+function encodeEvent(event: TestEvent) {
+  return `data: ${JSON.stringify(event)}\n\n`;
+}
+
+function sseResponse(events: TestEvent[]) {
   return new Response(
-    events.map((event) => `event: ${event}\n\n`).join(""),
+    events.map(encodeEvent).join(""),
     { headers: { "Content-Type": "text/event-stream" } },
   );
+}
+
+function completedResponse(content: string) {
+  return sseResponse([
+    { type: "RUN_STARTED", threadId: THREAD_ID, runId: RUN_ID },
+    {
+      type: "TEXT_MESSAGE_START",
+      messageId: MESSAGE_ID,
+      role: "assistant",
+    },
+    {
+      type: "TEXT_MESSAGE_CONTENT",
+      messageId: MESSAGE_ID,
+      delta: content,
+    },
+    { type: "TEXT_MESSAGE_END", messageId: MESSAGE_ID },
+    { type: "RUN_FINISHED", threadId: THREAD_ID, runId: RUN_ID },
+  ]);
+}
+
+function textStreamStart(delta: string) {
+  return [
+    { type: "RUN_STARTED", threadId: THREAD_ID, runId: RUN_ID },
+    {
+      type: "TEXT_MESSAGE_START",
+      messageId: MESSAGE_ID,
+      role: "assistant",
+    },
+    {
+      type: "TEXT_MESSAGE_CONTENT",
+      messageId: MESSAGE_ID,
+      delta,
+    },
+  ];
+}
+
+class MockMediaRecorder {
+  static instance: MockMediaRecorder | undefined;
+  ondataavailable: ((event: { data: Blob }) => void) | null = null;
+  onstop: (() => void) | null = null;
+  state: "inactive" | "recording" = "inactive";
+  mimeType = "audio/webm";
+
+  constructor(readonly stream: MediaStream) {
+    MockMediaRecorder.instance = this;
+  }
+
+  start() {
+    this.state = "recording";
+  }
+
+  stop() {
+    this.state = "inactive";
+    this.ondataavailable?.({
+      data: new Blob(["voice bytes"], { type: this.mimeType }),
+    });
+    this.onstop?.();
+  }
 }
 
 function sendMessage(content: string) {
@@ -67,7 +135,7 @@ describe("ChatExperience", () => {
       value: pause,
     });
     fetchMock
-      .mockResolvedValueOnce(sseResponse(['complete\ndata: {"content":"A spoken answer."}']))
+      .mockResolvedValueOnce(completedResponse("A spoken answer."))
       .mockResolvedValueOnce(
         new Response(new Blob(["wav"]), {
           headers: { "Content-Type": "audio/wav" },
@@ -132,7 +200,7 @@ describe("ChatExperience", () => {
     expect(restartButton).toBeDisabled();
     expect(screen.queryByText("Restart interview")).not.toBeInTheDocument();
 
-    resolveResponse(sseResponse(['complete\ndata: {"content":"Response complete."}']));
+    resolveResponse(completedResponse("Response complete."));
     expect(await screen.findByText("Response complete.")).toBeInTheDocument();
   });
 
@@ -141,13 +209,28 @@ describe("ChatExperience", () => {
       new Response(
         new ReadableStream({
           start(controller) {
-            controller.enqueue(
-              new TextEncoder().encode('event: token\ndata: {"text":"A strong start"}\n\n'),
-            );
+            for (const event of textStreamStart("A strong start")) {
+              controller.enqueue(
+                new TextEncoder().encode(encodeEvent(event)),
+              );
+            }
             setTimeout(() => {
               controller.enqueue(
                 new TextEncoder().encode(
-                  'event: complete\ndata: {"content":"A strong start to your answer."}\n\n',
+                  encodeEvent({
+                    type: "TEXT_MESSAGE_CONTENT",
+                    messageId: MESSAGE_ID,
+                    delta: " to your answer.",
+                  }) +
+                    encodeEvent({
+                      type: "TEXT_MESSAGE_END",
+                      messageId: MESSAGE_ID,
+                    }) +
+                    encodeEvent({
+                      type: "RUN_FINISHED",
+                      threadId: THREAD_ID,
+                      runId: RUN_ID,
+                    }),
                 ),
               );
               controller.close();
@@ -169,7 +252,7 @@ describe("ChatExperience", () => {
 
   test("displays completion content when the response has no tokens", async () => {
     fetchMock.mockResolvedValueOnce(
-      sseResponse(['complete\ndata: {"content":"Welcome, and good luck."}']),
+      completedResponse("Welcome, and good luck."),
     );
 
     render(<ChatExperience />);
@@ -178,10 +261,72 @@ describe("ChatExperience", () => {
     expect(await screen.findByText("Welcome, and good luck.")).toBeInTheDocument();
   });
 
+  test.each([
+    ["RUN_ERROR", "run error"],
+    ["Network unavailable.", "transport error"],
+    ["The assistant returned an incomplete response.", "truncated stream"],
+    ["Gateway unavailable.", "HTTP failure"],
+  ])("excludes failed assistant output after a %s", async (message, failure) => {
+    if (failure === "run error") {
+      fetchMock.mockResolvedValueOnce(
+        sseResponse([
+          { type: "RUN_STARTED", threadId: THREAD_ID, runId: RUN_ID },
+          { type: "RUN_ERROR", message, code: "AGENT_FAILURE" },
+        ]),
+      );
+    } else if (failure === "truncated stream") {
+      fetchMock.mockResolvedValueOnce(
+        sseResponse([
+          { type: "RUN_STARTED", threadId: THREAD_ID, runId: RUN_ID },
+          {
+            type: "TEXT_MESSAGE_START",
+            messageId: MESSAGE_ID,
+            role: "assistant",
+          },
+          {
+            type: "TEXT_MESSAGE_CONTENT",
+            messageId: MESSAGE_ID,
+            delta: "Partial response.",
+          },
+          { type: "TEXT_MESSAGE_END", messageId: MESSAGE_ID },
+        ]),
+      );
+    } else if (failure === "HTTP failure") {
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: message }), {
+          status: 503,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    } else {
+      fetchMock.mockRejectedValueOnce(new Error(message));
+    }
+    fetchMock.mockResolvedValueOnce(completedResponse("Recovered answer."));
+
+    render(<ChatExperience />);
+    sendMessage("First question");
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Restart interview" }),
+      ).toBeEnabled();
+    });
+
+    sendMessage("Second question");
+    expect(await screen.findByText("Recovered answer.")).toBeInTheDocument();
+
+    const request = JSON.parse(String(fetchMock.mock.calls[1][1]?.body));
+    expect(request.messages).toMatchObject([
+      { role: "user", content: "First question" },
+      { role: "user", content: "Second question" },
+    ]);
+  });
+
   test("sends the complete ordered conversation on each turn", async () => {
     fetchMock
-      .mockResolvedValueOnce(sseResponse(['complete\ndata: {"content":"First answer"}']))
-      .mockResolvedValueOnce(sseResponse(['complete\ndata: {"content":"Second answer"}']));
+      .mockResolvedValueOnce(completedResponse("First answer"))
+      .mockResolvedValueOnce(completedResponse("Second answer"))
+      .mockResolvedValueOnce(completedResponse("Third answer"));
 
     render(<ChatExperience />);
     sendMessage("First question");
@@ -197,19 +342,36 @@ describe("ChatExperience", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     expect(await screen.findByText("Second answer")).toBeInTheDocument();
 
-    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
-      mode: "Text",
+    const firstRequest = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    const secondRequest = JSON.parse(String(fetchMock.mock.calls[1][1]?.body));
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("accept")).toBe(
+      "text/event-stream",
+    );
+    expect(secondRequest).toMatchObject({
+      threadId: expect.any(String),
+      runId: expect.any(String),
+      forwardedProps: { mode: "Text" },
       messages: [
-        { role: "user", content: "First question" },
-        { role: "assistant", content: "First answer" },
-        { role: "user", content: "Follow-up question" },
+        { id: expect.any(String), role: "user", content: "First question" },
+        { id: expect.any(String), role: "assistant", content: "First answer" },
+        { id: expect.any(String), role: "user", content: "Follow-up question" },
       ],
     });
+    expect(secondRequest.threadId).toBe(firstRequest.threadId);
+    expect(secondRequest.runId).not.toBe(firstRequest.runId);
+    expect(secondRequest.mode).toBeUndefined();
+
+    fireEvent.click(screen.getByRole("button", { name: "Restart interview" }));
+    sendMessage("Start a new interview");
+    expect(await screen.findByText("Third answer")).toBeInTheDocument();
+
+    const thirdRequest = JSON.parse(String(fetchMock.mock.calls[2][1]?.body));
+    expect(thirdRequest.threadId).not.toBe(firstRequest.threadId);
   });
 
   test("keeps typed chat available when Voice mode is selected", async () => {
     fetchMock
-      .mockResolvedValueOnce(sseResponse(['complete\ndata: {"content":"Text answer"}']))
+      .mockResolvedValueOnce(completedResponse("Text answer"))
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ detail: "TTS is offline" }), {
           status: 503,
@@ -223,9 +385,85 @@ describe("ChatExperience", () => {
 
     expect(await screen.findByText("Text answer")).toBeInTheDocument();
     expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toMatchObject({
-      mode: "Voice",
+      forwardedProps: { mode: "Voice" },
       messages: [{ role: "user", content: "Can I still type?" }],
     });
+  });
+
+  test("submits voice as AG-UI audio and displays the normalized transcript", async () => {
+    vi.stubGlobal("MediaRecorder", MockMediaRecorder);
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue({
+          getTracks: () => [{ stop: vi.fn() }],
+        }),
+      },
+    });
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: vi.fn().mockReturnValue("blob:voice-reply"),
+    });
+    fetchMock
+      .mockResolvedValueOnce(
+        sseResponse([
+          { type: "RUN_STARTED", threadId: THREAD_ID, runId: RUN_ID },
+          {
+            type: "MESSAGES_SNAPSHOT",
+            messages: [
+              { id: "user-1", role: "user", content: "My spoken question." },
+            ],
+          },
+          {
+            type: "TEXT_MESSAGE_START",
+            messageId: MESSAGE_ID,
+            role: "assistant",
+          },
+          {
+            type: "TEXT_MESSAGE_CONTENT",
+            messageId: MESSAGE_ID,
+            delta: "A spoken answer.",
+          },
+          { type: "TEXT_MESSAGE_END", messageId: MESSAGE_ID },
+          { type: "RUN_FINISHED", threadId: THREAD_ID, runId: RUN_ID },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        new Response(new Blob(["wav"]), {
+          headers: { "Content-Type": "audio/wav" },
+        }),
+      );
+
+    render(<ChatExperience />);
+    fireEvent.click(screen.getByRole("button", { name: "Voice" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start voice recording" }));
+    await screen.findByRole("button", { name: "Stop recording" });
+    fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
+
+    expect(await screen.findByText("My spoken question.")).toBeInTheDocument();
+    const request = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(request).toMatchObject({
+      threadId: expect.any(String),
+      runId: expect.any(String),
+      forwardedProps: { mode: "Voice" },
+      messages: [
+        {
+          id: expect.any(String),
+          role: "user",
+          content: [
+            {
+              type: "audio",
+              source: {
+                type: "data",
+                value: "dm9pY2UgYnl0ZXM=",
+                mimeType: "audio/webm",
+              },
+            },
+          ],
+        },
+      ],
+    });
+    expect(request.mode).toBeUndefined();
   });
 
   test("starts TTS during chat and pauses sentence consumption at the three-segment limit", async () => {
@@ -236,7 +474,11 @@ describe("ChatExperience", () => {
           streamController = controller;
           controller.enqueue(
             new TextEncoder().encode(
-              'event: token\ndata: {"text":"First sentence. Second sentence. Third sentence. Fourth sentence. "}\n\n',
+              textStreamStart(
+                "First sentence. Second sentence. Third sentence. Fourth sentence. ",
+              )
+                .map(encodeEvent)
+                .join(""),
             ),
           );
         },
@@ -328,6 +570,16 @@ describe("ChatExperience", () => {
         headers: { "Content-Type": "audio/wav" },
       }),
     );
+    streamController.enqueue(
+      new TextEncoder().encode(
+        encodeEvent({ type: "TEXT_MESSAGE_END", messageId: MESSAGE_ID }) +
+          encodeEvent({
+            type: "RUN_FINISHED",
+            threadId: THREAD_ID,
+            runId: RUN_ID,
+          }),
+      ),
+    );
     streamController.close();
     expect(
       await screen.findByRole("button", { name: "Replay voice reply" }),
@@ -342,7 +594,11 @@ describe("ChatExperience", () => {
           streamController = controller;
           controller.enqueue(
             new TextEncoder().encode(
-              'event: token\ndata: {"text":"First sentence. Second sentence. Third sentence. "}\n\n',
+              textStreamStart(
+                "First sentence. Second sentence. Third sentence. ",
+              )
+                .map(encodeEvent)
+                .join(""),
             ),
           );
         },
@@ -367,7 +623,20 @@ describe("ChatExperience", () => {
     await act(async () => {
       streamController.enqueue(
         new TextEncoder().encode(
-          'event: token\ndata: {"text":"Fourth sentence. "}\n\nevent: token\ndata: {"text":"Fifth sentence. "}\n\n',
+          [
+            {
+              type: "TEXT_MESSAGE_CONTENT",
+              messageId: MESSAGE_ID,
+              delta: "Fourth sentence. ",
+            },
+            {
+              type: "TEXT_MESSAGE_CONTENT",
+              messageId: MESSAGE_ID,
+              delta: "Fifth sentence. ",
+            },
+          ]
+            .map(encodeEvent)
+            .join(""),
         ),
       );
     });
@@ -378,6 +647,22 @@ describe("ChatExperience", () => {
       ),
     ).toBeInTheDocument();
     expect(pendingTtsResponses).toHaveLength(1);
+    await act(async () => {
+      streamController.enqueue(
+        new TextEncoder().encode(
+          encodeEvent({
+            type: "TEXT_MESSAGE_END",
+            messageId: MESSAGE_ID,
+          }) +
+            encodeEvent({
+              type: "RUN_FINISHED",
+              threadId: THREAD_ID,
+              runId: RUN_ID,
+            }),
+        ),
+      );
+      streamController.close();
+    });
   });
 
   test("synthesizes the final unpunctuated text after the chat stream closes", async () => {
@@ -388,7 +673,9 @@ describe("ChatExperience", () => {
           streamController = controller;
           controller.enqueue(
             new TextEncoder().encode(
-              'event: token\ndata: {"text":"First sentence. Final thought"}\n\n',
+              textStreamStart("First sentence. Final thought")
+                .map(encodeEvent)
+                .join(""),
             ),
           );
         },
@@ -418,6 +705,16 @@ describe("ChatExperience", () => {
         headers: { "Content-Type": "audio/wav" },
       }),
     );
+    streamController.enqueue(
+      new TextEncoder().encode(
+        encodeEvent({ type: "TEXT_MESSAGE_END", messageId: MESSAGE_ID }) +
+          encodeEvent({
+            type: "RUN_FINISHED",
+            threadId: THREAD_ID,
+            runId: RUN_ID,
+          }),
+      ),
+    );
     streamController.close();
 
     await waitFor(() => expect(ttsRequests).toHaveLength(2));
@@ -446,7 +743,7 @@ describe("ChatExperience", () => {
       value: vi.fn().mockReturnValue("blob:second-turn"),
     });
     fetchMock
-      .mockResolvedValueOnce(sseResponse(['complete\ndata: {"content":"First answer."}']))
+      .mockResolvedValueOnce(completedResponse("First answer."))
       .mockImplementationOnce(
         (...args) =>
           new Promise<Response>((_resolve, reject) => {
@@ -459,7 +756,7 @@ describe("ChatExperience", () => {
           }),
       )
       .mockResolvedValueOnce(
-        sseResponse(['complete\ndata: {"content":"Second answer."}']),
+        completedResponse("Second answer."),
       )
       .mockResolvedValueOnce(
         new Response(new Blob(["wav"]), {
@@ -485,7 +782,7 @@ describe("ChatExperience", () => {
   test("aborts pending voice synthesis when unmounted", async () => {
     let voiceSignal: AbortSignal | null | undefined;
     fetchMock
-      .mockResolvedValueOnce(sseResponse(['complete\ndata: {"content":"A spoken answer."}']))
+      .mockResolvedValueOnce(completedResponse("A spoken answer."))
       .mockImplementationOnce(
         (...args) =>
           new Promise<Response>((_resolve, reject) => {
@@ -513,7 +810,7 @@ describe("ChatExperience", () => {
 
   test("keeps the text answer and offers retry when voice synthesis fails", async () => {
     fetchMock
-      .mockResolvedValueOnce(sseResponse(['complete\ndata: {"content":"Your answer is ready."}']))
+      .mockResolvedValueOnce(completedResponse("Your answer is ready."))
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ detail: "TTS is offline" }), {
           status: 503,
@@ -554,7 +851,7 @@ describe("ChatExperience", () => {
       value: vi.fn().mockReturnValue("blob:voice-reply"),
     });
     fetchMock
-      .mockResolvedValueOnce(sseResponse(['complete\ndata: {"content":"A spoken answer."}']))
+      .mockResolvedValueOnce(completedResponse("A spoken answer."))
       .mockResolvedValueOnce(
         new Response(new Blob(["wav"]), {
           headers: { "Content-Type": "audio/wav" },
@@ -587,7 +884,7 @@ describe("ChatExperience", () => {
       value: vi.fn().mockReturnValue("blob:voice-reply"),
     });
     fetchMock
-      .mockResolvedValueOnce(sseResponse(['complete\ndata: {"content":"A spoken answer."}']))
+      .mockResolvedValueOnce(completedResponse("A spoken answer."))
       .mockResolvedValueOnce(
         new Response(new Blob(["wav"]), {
           headers: { "Content-Type": "audio/wav" },
@@ -631,7 +928,7 @@ describe("ChatExperience", () => {
       value: vi.fn().mockReturnValue("blob:voice-reply"),
     });
     fetchMock
-      .mockResolvedValueOnce(sseResponse(['complete\ndata: {"content":"A spoken answer."}']))
+      .mockResolvedValueOnce(completedResponse("A spoken answer."))
       .mockResolvedValueOnce(
         new Response(new Blob(["wav"]), {
           headers: { "Content-Type": "audio/wav" },

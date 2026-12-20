@@ -83,6 +83,36 @@ The defaults in `.env.example` configure the main, guard, embedding, and
 evaluation models. `GITHUB_USERNAME` is only required when regenerating project
 data. Keep `.env` local and never commit it.
 
+## AG-UI API
+
+The FastAPI service exposes `POST /agent` as its portable AG-UI run endpoint.
+Clients provide a `threadId`, a fresh `runId` for each turn, and the complete
+ordered `messages` history. The response is an SSE stream of JSON AG-UI events
+in `data:` lines, including run lifecycle and assistant text events. The
+Next.js app uses the official `@ag-ui/client` `HttpAgent` through its same-origin
+`/api/agent` forwarder; other AG-UI frontends can connect directly to the FastAPI
+service.
+
+Voice input is supported as an inline audio data source in a user message:
+
+```json
+{
+  "type": "audio",
+  "source": {
+    "type": "data",
+    "value": "<base64-encoded audio>",
+    "mimeType": "audio/webm"
+  }
+}
+```
+
+The API transcribes inline audio and emits a `MESSAGES_SNAPSHOT` containing the
+normalized text history. It does not fetch audio URLs or provider file
+references; valid but unsupported content ends the run with `RUN_ERROR` and
+code `UNSUPPORTED_INPUT`. `/voice/synthesize` remains an optional,
+application-specific helper for clients that want speech output; it is not
+part of the AG-UI contract.
+
 ## Voice Chat (Optional)
 
 Voice mode adds browser microphone transcription and synthesized replies. Text
@@ -194,7 +224,7 @@ snapshot.
 | `api/data/raw`        | Resume, voice references, and saved GitHub project snapshot.           |
 | `api/data/processed`  | Generated profile and persisted Chroma/BM25 search indexes.            |
 | `web/`                | Next.js chat interface and same-origin API forwarders.                 |
-| `api/api.py`          | FastAPI boundary for chat, transcription, and speech synthesis.        |
+| `api/api.py`          | FastAPI AG-UI run endpoint and optional speech-synthesis helper.        |
 | `api/voice.py`        | Local microphone-transcription and SGLang-Omni TTS client adapters.    |
 | `Dockerfile.tts`      | Optional GPU SGLang-Omni Qwen3-TTS service image.                      |
 | `qwen3-tts-omni.yaml` | SGLang-Omni Qwen3-TTS model configuration.                             |

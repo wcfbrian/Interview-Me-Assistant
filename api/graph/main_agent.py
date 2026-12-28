@@ -16,7 +16,6 @@ from api.graph.resume import (
     get_working_background,
 )
 
-
 MAIN_AGENT_PROMPT = (
     "You are the main interview agent. "
     "Call the relevant resume field tool for general background questions and the project retrieval tool "

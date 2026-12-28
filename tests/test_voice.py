@@ -1,10 +1,9 @@
+import json
+import wave
 from dataclasses import replace
 from io import BytesIO
-import json
 from pathlib import Path
 from types import SimpleNamespace
-import wave
-
 from urllib.error import HTTPError
 
 import pytest

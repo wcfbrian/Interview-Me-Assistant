@@ -1,5 +1,5 @@
-from rank_bm25 import BM25Okapi
 from langchain_core.documents import Document
+from rank_bm25 import BM25Okapi
 
 from api.graph.projects import (
     _hybrid_project_search,
@@ -113,11 +113,6 @@ def test_hybrid_project_search_defaults_to_top_eight(monkeypatch):
 def test_hybrid_project_search_keeps_multiple_chunks_from_same_project(monkeypatch):
     from langchain_core.documents import Document
 
-    project = {
-        "project_id": "github-qa",
-        "name": "QA_bot",
-        "readme": "",
-    }
     chunks = [
         Document(
             page_content="First matching passage",

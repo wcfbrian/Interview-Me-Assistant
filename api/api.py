@@ -1,10 +1,10 @@
 """HTTP API for the interview assistant web client."""
 
-from contextlib import asynccontextmanager, nullcontext
 import base64
 import binascii
 import logging
-from typing import AsyncIterator
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, nullcontext
 from uuid import uuid4
 
 from ag_ui.core import (

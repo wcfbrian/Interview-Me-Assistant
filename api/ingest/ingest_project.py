@@ -1,12 +1,14 @@
 """Download public, non-fork repository READMEs into the project index."""
 
 import base64
+import binascii
 import json
 import pickle
 import re
 import shutil
 from functools import lru_cache
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from langchain_chroma import Chroma
@@ -72,7 +74,7 @@ def load_projects(projects_path: Path) -> list[dict[str, str]]:
     with projects_path.open(encoding="utf-8") as handle:
         projects = json.load(handle)
     if not isinstance(projects, list):
-        raise ValueError("projects.json must contain a JSON array")
+        raise TypeError("projects.json must contain a JSON array")
     return [project for project in projects if isinstance(project, dict)]
 
 
@@ -222,7 +224,17 @@ def pipeline(
             try:
                 readme = _get_json(repository["contents_url"].split("{", 1)[0] + "/README.md", token)
                 content = base64.b64decode(readme["content"]).decode("utf-8", errors="replace")
-            except Exception as exc:
+            except (
+                HTTPError,
+                URLError,
+                TimeoutError,
+                OSError,
+                json.JSONDecodeError,
+                UnicodeDecodeError,
+                binascii.Error,
+                KeyError,
+                TypeError,
+            ) as exc:
                 print(f"[skip] {repository.get('name', 'unknown')}: README unavailable ({exc})")
                 continue
             projects.append({

@@ -6,8 +6,8 @@ from api.artifacts import (
     validate_data_artifacts,
 )
 from api.config import (
-    PROJECT_BM25_INDEX_FILENAME,
     PROFILE_FILENAME,
+    PROJECT_BM25_INDEX_FILENAME,
     PROJECTS_FILENAME,
 )
 

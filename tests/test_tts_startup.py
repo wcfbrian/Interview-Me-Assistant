@@ -1,6 +1,6 @@
 import os
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 
 def test_tts_startup_prepares_reference_before_launching_service(tmp_path):

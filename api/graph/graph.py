@@ -6,9 +6,9 @@ tools used by ``main_agent`` and are intentionally not graph nodes.
 
 from __future__ import annotations
 
-from contextvars import ContextVar
 import operator
-from typing import Annotated, Any, Literal, TypedDict
+from contextvars import ContextVar
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from langchain_core.callbacks import BaseCallbackHandler
@@ -17,8 +17,7 @@ from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, MessagesState, StateGraph
 
 from api.artifacts import load_profile
-from api.config import settings
-from api.config import tracing_config
+from api.config import settings, tracing_config
 from api.graph.decisions import classify_with_model
 from api.graph.main_agent import build_main_agent
 

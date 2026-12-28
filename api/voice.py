@@ -1,12 +1,12 @@
 """Local voice input and output adapters; no audio or speech text is persisted here."""
 
-from functools import lru_cache
-from io import BytesIO
 import json
 import re
+import wave
+from functools import lru_cache
+from io import BytesIO
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
-import wave
 
 from api.config import settings
 

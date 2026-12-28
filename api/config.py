@@ -1,12 +1,11 @@
 """Environment-backed configuration for local and container runs."""
 
-from dataclasses import dataclass
 import os
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
-
 
 load_dotenv()
 
@@ -47,12 +46,14 @@ class Settings:
     project_bm25_index_filename: str = os.getenv(
         "PROJECT_BM25_INDEX_FILENAME", PROJECT_BM25_INDEX_FILENAME
     )
-    whisper_cache_dir: Path = Path(
-        os.getenv(
-            "WHISPER_CACHE_DIR",
-            "~/.cache/interview-me/faster-whisper",
-        )
-    ).expanduser()
+    whisper_cache_dir: Path = field(
+        default_factory=lambda: Path(
+            os.getenv(
+                "WHISPER_CACHE_DIR",
+                "~/.cache/interview-me/faster-whisper",
+            )
+        ).expanduser()
+    )
     max_voice_audio_bytes: int = int(
         os.getenv("MAX_VOICE_AUDIO_BYTES", str(25 * 1024 * 1024))
     )
@@ -72,7 +73,7 @@ class Settings:
             raise ValueError("TTS_TIMEOUT_SECONDS must be positive")
         endpoint = urlsplit(self.tts_base_url)
         try:
-            endpoint.port
+            _ = endpoint.port
         except ValueError as exc:
             raise ValueError("TTS_BASE_URL must use a supported local HTTP endpoint") from exc
         if (

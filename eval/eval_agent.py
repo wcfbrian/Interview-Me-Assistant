@@ -8,7 +8,7 @@ from time import perf_counter
 
 from deepeval import evaluate
 from deepeval.dataset import EvaluationDataset
-from deepeval.evaluate import AsyncConfig, DisplayConfig
+from deepeval.evaluate import DisplayConfig
 from deepeval.metrics import (
     AnswerRelevancyMetric,
     ContextualPrecisionMetric,
@@ -208,9 +208,9 @@ def main() -> None:
             ),
         )
 
-    print("")
+    print()
     print("================================================================================")
-    print("")
+    print()
     latencies = [test_case.completion_time for test_case in test_cases]
     print(
         f"Latency: p50={_percentile(latencies, 0.50):.3f}s, "

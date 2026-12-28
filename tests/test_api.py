@@ -4,9 +4,9 @@ import json
 from contextlib import nullcontext
 from dataclasses import replace
 
+import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage
-import pytest
 
 from api.voice import VoiceOutputError
 

@@ -155,7 +155,7 @@ flowchart TD
   Guard -->|greeting| Greeting[greeting]
   Guard -->|prohibited| Refusal[refuse_to_answer]
   Main -.->|field lookup| Resume[Resume field tools]
-  Main -.->|project query| Project[  RAG subagent \n get_project_detail]
+  Main -.->|project query| Project[get_project_detail]
   Resume -.->|profile evidence| Main
   Project -.->|ranked project evidence| Main
   Main --> End([END])

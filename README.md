@@ -309,3 +309,7 @@ Per-case reports: [answerable cases](eval/eval_reports/answerable/evaluation_202
    user-friendly recovery when model or retrieval providers are unavailable.
 3. Expand evaluation with multi-turn and guard-route cases, format compliance,
    and multilingual prompts.
+
+## Support
+
+If you find this work useful, please ⭐ [star the repository on GitHub](https://github.com/wcfbrian/Interview-Me-Assistant.git).
